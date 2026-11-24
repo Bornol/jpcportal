@@ -3,6 +3,7 @@ import { useParams, useNavigate } from 'react-router-dom'
 import { getDepartmentTask, cancelDepartmentTask } from '../../services/departmentHeadService'
 import type { DepartmentTaskDetail } from '../../services/departmentHeadService'
 import { PATHS } from '../../routes/paths'
+import { statusLabel } from '../../utils/task'
 
 export default function DepartmentTaskDetailPage() {
   const { taskId } = useParams()
@@ -62,7 +63,7 @@ export default function DepartmentTaskDetailPage() {
               {task.priority.toUpperCase()} PRIORITY
             </span>
             <span className={`text-xs px-2.5 py-1 rounded-lg font-semibold ${task.status === 'completed' ? 'bg-emerald-100 text-emerald-800' : (task.status === 'cancelled' ? 'bg-red-100 text-red-800' : 'bg-gray-100 text-gray-700')}`}>
-              {task.status.toUpperCase()}
+              {statusLabel(task.status)}
             </span>
           </div>
           {task.status !== 'cancelled' && task.status !== 'completed' && (
@@ -113,8 +114,10 @@ export default function DepartmentTaskDetailPage() {
                   </div>
                   <span className="text-xs font-bold text-gray-700 w-10 text-right">{a.progress}%</span>
                 </div>
-                <span className={`text-xs px-2.5 py-1 rounded-full font-bold ${a.status === 'completed' ? 'bg-emerald-100 text-emerald-800' : 'bg-blue-50 text-blue-700'}`}>
-                  {a.status.toUpperCase()}
+                <span className={`text-xs px-2.5 py-1 rounded-full font-bold ${a.status === 'completed' ? 'bg-emerald-100 text-emerald-800' : (a.status === 'rejected' ? 'bg-orange-100 text-orange-800' : 'bg-blue-50 text-blue-700')}`}>
+                  {a.status === 'rejected' && a.latest_review_decision === 'needs_revision'
+                    ? 'Revision Requested'
+                    : statusLabel(a.status)}
                 </span>
               </div>
             </div>

@@ -21,6 +21,19 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | School Timezone
+    |--------------------------------------------------------------------------
+    |
+    | Calendar dates are stored date-first; this is the authoritative school
+    | timezone surfaced to the calendar API so clients render and label event
+    | times consistently without hardcoding a zone in React.
+    |
+    */
+
+    'timezone' => env('JPC_TIMEZONE', 'Asia/Manila'),
+
+    /*
+    |--------------------------------------------------------------------------
     | Development Seeder Data
     |--------------------------------------------------------------------------
     |

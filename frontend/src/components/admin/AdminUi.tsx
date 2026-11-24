@@ -85,12 +85,12 @@ export function Panel({
 
 export type StatTone = 'neutral' | 'ok' | 'warn' | 'danger' | 'info'
 
-const TONE_CLASSES: Record<StatTone, string> = {
-  neutral: 'text-slate-900',
-  ok: 'text-ok',
-  warn: 'text-warning',
-  danger: 'text-error',
-  info: 'text-info',
+const TONE_STYLES: Record<StatTone, { value: string; accent: string; icon: string }> = {
+  neutral: { value: 'text-slate-900', accent: 'bg-slate-300', icon: 'bg-slate-100 text-slate-500' },
+  ok: { value: 'text-emerald-700', accent: 'bg-emerald-500', icon: 'bg-emerald-50 text-emerald-600' },
+  warn: { value: 'text-amber-700', accent: 'bg-amber-500', icon: 'bg-amber-50 text-amber-600' },
+  danger: { value: 'text-red-700', accent: 'bg-red-500', icon: 'bg-red-50 text-red-600' },
+  info: { value: 'text-sky-700', accent: 'bg-sky-500', icon: 'bg-sky-50 text-sky-600' },
 }
 
 export function StatCard({
@@ -106,16 +106,21 @@ export function StatCard({
   tone?: StatTone
   icon?: ReactNode
 }) {
+  const styles = TONE_STYLES[tone]
+
   return (
-    <div className="bg-white rounded-2xl border border-slate-200 shadow-jpc p-4 sm:p-5">
+    <div className="relative flex h-full flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white p-4 shadow-jpc sm:p-5">
+      <span className={`absolute inset-x-0 top-0 h-1 ${styles.accent}`} aria-hidden="true" />
       <div className="flex items-start justify-between gap-2">
-        <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">{label}</p>
-        {icon ? <span className="text-slate-300">{icon}</span> : null}
+        <p className="text-[11px] font-bold uppercase leading-tight tracking-wider text-slate-500">{label}</p>
+        {icon ? (
+          <span className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${styles.icon}`}>
+            {icon}
+          </span>
+        ) : null}
       </div>
-      <p className={`text-2xl sm:text-3xl font-black mt-2 tabular-nums ${TONE_CLASSES[tone]}`}>
-        {value}
-      </p>
-      {hint ? <p className="text-[11px] text-slate-500 mt-1 leading-snug">{hint}</p> : null}
+      <p className={`mt-3 text-3xl font-black leading-none tabular-nums sm:text-4xl ${styles.value}`}>{value}</p>
+      {hint ? <p className="mt-auto pt-2 text-[11px] font-medium leading-snug text-slate-500">{hint}</p> : null}
     </div>
   )
 }
@@ -340,6 +345,30 @@ export function TextInput({
       className={`${controlClass} ${className}`}
       value={value}
       placeholder={placeholder}
+      onChange={(e) => onChange(e.target.value)}
+    />
+  )
+}
+
+export function Textarea({
+  value,
+  onChange,
+  placeholder,
+  rows = 3,
+  className = '',
+}: {
+  value: string
+  onChange: (value: string) => void
+  placeholder?: string
+  rows?: number
+  className?: string
+}) {
+  return (
+    <textarea
+      className={`${controlClass} ${className}`}
+      value={value}
+      placeholder={placeholder}
+      rows={rows}
       onChange={(e) => onChange(e.target.value)}
     />
   )

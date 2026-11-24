@@ -5,6 +5,7 @@ namespace App\Services\DepartmentHead;
 use App\Events\TaskManagement\TaskAssigned;
 use App\Models\AuditLog;
 use App\Models\Department;
+use App\Models\DepartmentTarget;
 use App\Models\Employee;
 use App\Models\Task;
 use App\Models\TaskAssignment;
@@ -24,6 +25,7 @@ class DepartmentTaskService
         private readonly DepartmentHeadContextService $context,
         private readonly TaskAssignmentService $assignmentService,
         private readonly TaskService $taskService,
+        private readonly DepartmentTargetService $targetService,
     ) {}
 
     public function listTasks(User $user, array $filters = []): array
@@ -35,6 +37,8 @@ class DepartmentTaskService
                 ->orWhereNull('department_id');
         })->with([
             'assignments.employee:id,first_name,last_name,employee_number',
+            'assignments.reviews',
+            'assignments.submissions',
             'department:id,name',
             'createdBy:id,name',
         ]);
@@ -84,7 +88,8 @@ class DepartmentTaskService
                     'employee_number' => $a->employee?->employee_number,
                     'progress' => (int) ($a->progress_percentage ?? 0),
                     'status' => $a->status,
-                    'submitted_at' => $a->completed_at,
+                    'latest_review_decision' => $a->reviews?->sortByDesc('reviewed_at')->first()?->decision,
+                    'submitted_at' => $a->submissions->sortByDesc('submitted_at')->first()?->submitted_at?->toIso8601String(),
                 ]),
                 'created_at' => $t->created_at?->toIso8601String(),
             ];
@@ -126,12 +131,29 @@ class DepartmentTaskService
             }
         }
 
-        return DB::transaction(function () use ($user, $department, $data, $employeeIds, $employees) {
+        $departmentTarget = null;
+
+        if (! empty($data['department_target_id'])) {
+            $departmentTarget = DepartmentTarget::query()
+                ->where('department_id', $department->id)
+                ->whereKey($data['department_target_id'])
+                ->first();
+
+            if ($departmentTarget === null) {
+                throw ValidationException::withMessages([
+                    'department_target_id' => 'The selected department target does not belong to your department.',
+                ]);
+            }
+        }
+
+        return DB::transaction(function () use ($user, $department, $data, $employeeIds, $employees, $departmentTarget) {
             $task = Task::create([
                 'task_code' => $this->taskService->generateTaskCode(),
                 'title' => $data['title'],
                 'description' => $data['description'] ?? null,
                 'department_id' => $department->id,
+                'department_target_id' => $departmentTarget?->id,
+                'department_plan_id' => $departmentTarget?->department_plan_id,
                 'priority' => $data['priority'] ?? 'medium',
                 'status' => 'assigned',
                 'start_date' => $data['start_date'] ?? Carbon::now(),
@@ -157,6 +179,10 @@ class DepartmentTaskService
                 // notification and activity log are emitted for every assignee.
                 $assignments[] = $this->assignmentService->assignEmployee($task, $employee, $user);
             }
+
+            // Provision the per-employee targets for the linked department KPI
+            // and point single-assignee tasks at their target record.
+            $this->targetService->syncEmployeeTargetsForTask($task->fresh());
 
             // Audit
             AuditLog::query()->forceCreate([
@@ -188,6 +214,8 @@ class DepartmentTaskService
 
         $task->load([
             'assignments.employee.position:id,name',
+            'assignments.reviews',
+            'assignments.submissions',
             'department:id,name',
             'createdBy:id,name',
         ]);
@@ -213,7 +241,9 @@ class DepartmentTaskService
                 'position' => $a->employee?->position?->name ?? 'Faculty',
                 'progress' => (int) ($a->progress_percentage ?? 0),
                 'status' => $a->status,
+                'latest_review_decision' => $a->reviews?->sortByDesc('reviewed_at')->first()?->decision,
                 'due_date' => $a->due_date ? Carbon::parse($a->due_date)->format('Y-m-d') : null,
+                'submitted_at' => $a->submissions->sortByDesc('submitted_at')->first()?->submitted_at?->toIso8601String(),
                 'notes' => $a->remarks,
             ]),
         ];
@@ -280,6 +310,8 @@ class DepartmentTaskService
                     $created++;
                 }
             }
+
+            $this->targetService->syncEmployeeTargetsForTask($task->fresh());
 
             AuditLog::query()->forceCreate([
                 'user_id' => $user->id,

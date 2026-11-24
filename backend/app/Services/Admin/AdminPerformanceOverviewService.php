@@ -24,6 +24,9 @@ use Illuminate\Support\Facades\DB;
  *                            .target_achievement_rate) for the department
  *  - ai_validation_score   = avg(ai_validation_results.overall_score) * 100
  *                            (stored as a 0..1 fraction, clamped to 0..100)
+ *                            using only analyses from a verified live provider
+ *                            (sample/fake/stub output excluded). Null when the
+ *                            department has no verified score.
  */
 class AdminPerformanceOverviewService
 {
@@ -42,7 +45,7 @@ class AdminPerformanceOverviewService
             'employee_progress' => $this->employeeProgress($departmentId),
             'department_performance' => $this->departmentPerformance($departmentId),
             'monthly_progress' => $this->monthlyProgress($year, $departmentId),
-            'report_status' => $this->reportStatus(),
+            'report_status' => $this->reportStatus($year, $departmentId),
             'generated_at' => now()->toIso8601String(),
         ];
     }
@@ -144,10 +147,22 @@ class AdminPerformanceOverviewService
         $aiRows = DB::table('ai_validation_results')
             ->join('reports', 'reports.id', '=', 'ai_validation_results.report_id')
             ->join('employees', 'employees.id', '=', 'reports.employee_id')
+            ->join('ai_analyses', 'ai_analyses.id', '=', 'ai_validation_results.ai_analysis_id')
             ->whereNull('reports.deleted_at')
             ->whereNull('employees.deleted_at')
             ->when($departmentId !== null, fn ($q) => $q->where('employees.department_id', $departmentId))
             ->whereNotNull('ai_validation_results.overall_score')
+            // Only verified live AI analysis counts toward this score. This
+            // mirrors AdminInsightService::isLiveRun(): seeded/unknown
+            // provenance (for example `jpc.sample`) is never presented as a
+            // real analysis.
+            ->whereNotNull('ai_analyses.provider')
+            ->whereRaw("lower(trim(ai_analyses.provider)) not in ('', 'null')")
+            ->whereRaw("lower(ai_analyses.provider) not like '%sample%'")
+            ->whereRaw("lower(ai_analyses.provider) not like '%fake%'")
+            ->whereRaw("lower(ai_analyses.provider) not like '%stub%'")
+            ->whereRaw("lower(coalesce(ai_analyses.model, '')) not like '%sample%'")
+            ->whereRaw("lower(coalesce(ai_analyses.model, '')) not like '%development%'")
             ->groupBy('employees.department_id')
             ->select('employees.department_id')
             ->selectRaw('avg(ai_validation_results.overall_score) as avg_score')
@@ -245,30 +260,93 @@ class AdminPerformanceOverviewService
     /**
      * Section D — Report status split.
      *
+     * The donut categories are mutually exclusive workflow states: every
+     * report contributes to exactly one bucket, so the slice values always sum
+     * to `total`. Lateness is a timing attribute, not a workflow status, and is
+     * returned separately as `late`.
+     *
      * @return array<string, mixed>
      */
-    public function reportStatus(): array
+    public function reportStatus(?int $year = null, ?int $departmentId = null): array
     {
-        $row = Report::query()
-            ->selectRaw('count(*) as total')
-            ->selectRaw('sum(case when status in ("submitted","resubmitted","processing","under_review","approved") then 1 else 0 end) as submitted')
-            ->selectRaw('sum(case when status in ("draft","cancelled") then 1 else 0 end) as pending')
-            ->selectRaw('sum(case when status = "approved" then 1 else 0 end) as approved')
-            ->selectRaw('sum(case when status = "revision_required" then 1 else 0 end) as needs_revision')
-            ->selectRaw('sum(case when is_late = 1 then 1 else 0 end) as late')
-            ->first();
+        $year ??= (int) now()->year;
 
-        $total = (int) ($row->total ?? 0);
+        $base = Report::query()
+            ->when($departmentId !== null, fn (Builder $q) => $q->whereHas(
+                'employee',
+                fn (Builder $e) => $e->where('department_id', $departmentId),
+            ))
+            // Period selection: submitted reports are counted in their
+            // submission year; reports that were never submitted (for example
+            // drafts) are counted in the year they were created.
+            ->where(function (Builder $q) use ($year) {
+                $q->whereYear('submitted_at', $year)
+                    ->orWhere(fn (Builder $q) => $q->whereNull('submitted_at')->whereYear('created_at', $year));
+            });
+
+        $counts = (clone $base)
+            ->selectRaw('status, count(*) as aggregate')
+            ->groupBy('status')
+            ->pluck('aggregate', 'status');
+
+        // Explicit exclusive workflow groups. Unknown statuses fall into
+        // "Other" so the buckets still cover every report exactly once.
+        $groups = [
+            ['key' => 'approved', 'label' => 'Approved', 'statuses' => ['approved']],
+            ['key' => 'pending_review', 'label' => 'Pending Review', 'statuses' => ['submitted', 'processing', 'resubmitted', 'under_review']],
+            ['key' => 'revision_required', 'label' => 'Revision Required', 'statuses' => ['revision_required']],
+            ['key' => 'draft', 'label' => 'Draft', 'statuses' => ['draft']],
+            ['key' => 'rejected', 'label' => 'Rejected', 'statuses' => ['rejected']],
+            ['key' => 'cancelled', 'label' => 'Cancelled', 'statuses' => ['cancelled']],
+            ['key' => 'archived', 'label' => 'Archived', 'statuses' => ['archived']],
+        ];
+
+        $statusGroup = [];
+        foreach ($groups as $group) {
+            foreach ($group['statuses'] as $status) {
+                $statusGroup[$status] = $group['key'];
+            }
+        }
+
+        $values = array_fill_keys(array_column($groups, 'key'), 0);
+        $other = 0;
+
+        foreach ($counts as $status => $count) {
+            $key = $statusGroup[$status] ?? null;
+
+            if ($key === null) {
+                $other += (int) $count;
+            } else {
+                $values[$key] += (int) $count;
+            }
+        }
+
+        $total = array_sum($values) + $other;
+        $late = (clone $base)->where('is_late', true)->count();
+
+        $items = [];
+        foreach ($groups as $group) {
+            $value = $values[$group['key']];
+            $items[] = [
+                'key' => $group['key'],
+                'label' => $group['label'],
+                'value' => $value,
+                'percent' => $this->percent($value, $total),
+            ];
+        }
+
+        $items[] = [
+            'key' => 'other',
+            'label' => 'Other',
+            'value' => $other,
+            'percent' => $this->percent($other, $total),
+        ];
 
         return [
             'total' => $total,
-            'items' => [
-                ['key' => 'submitted', 'label' => 'Submitted', 'value' => (int) ($row->submitted ?? 0), 'percent' => $this->percent((int) ($row->submitted ?? 0), $total)],
-                ['key' => 'pending', 'label' => 'Pending', 'value' => (int) ($row->pending ?? 0), 'percent' => $this->percent((int) ($row->pending ?? 0), $total)],
-                ['key' => 'approved', 'label' => 'Approved', 'value' => (int) ($row->approved ?? 0), 'percent' => $this->percent((int) ($row->approved ?? 0), $total)],
-                ['key' => 'needs_revision', 'label' => 'Needs Revision', 'value' => (int) ($row->needs_revision ?? 0), 'percent' => $this->percent((int) ($row->needs_revision ?? 0), $total)],
-                ['key' => 'late', 'label' => 'Late', 'value' => (int) ($row->late ?? 0), 'percent' => $this->percent((int) ($row->late ?? 0), $total)],
-            ],
+            'late' => $late,
+            'late_percent' => $this->percent($late, $total),
+            'items' => $items,
         ];
     }
 

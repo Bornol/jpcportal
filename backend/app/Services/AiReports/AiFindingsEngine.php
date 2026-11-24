@@ -52,7 +52,7 @@ class AiFindingsEngine
                         'severity' => $severity,
                         'description' => $item->recommendation ?: $item->finding,
                         'evidence' => $item->evidence,
-                        'confidence_score' => $validation->confidence_score ?? 0.90,
+                        'confidence_score' => $validation->confidence_score,
                         'status' => 'open',
                     ]
                 );

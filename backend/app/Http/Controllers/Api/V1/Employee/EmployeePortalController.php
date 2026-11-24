@@ -215,7 +215,7 @@ class EmployeePortalController extends Controller
             'challenges_encountered' => ['sometimes', 'nullable', 'string', 'max:50000'],
             'next_plans' => ['sometimes', 'nullable', 'string', 'max:50000'],
             'references' => ['sometimes', 'nullable', 'string', 'max:10000'],
-            'attachments' => ['sometimes', 'array', 'max:10'],
+            'attachments' => ['sometimes', 'nullable', 'array', 'max:10'],
             'attachments.*' => ['file', 'max:10240', 'mimes:pdf,doc,docx,txt,png,jpg,jpeg'],
         ];
     }

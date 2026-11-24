@@ -97,6 +97,14 @@ class EmployeeTarget extends Model
     }
 
     /**
+     * Removal requests raised against this target.
+     */
+    public function removalRequests(): HasMany
+    {
+        return $this->hasMany(EmployeeTargetRemovalRequest::class)->latest('id');
+    }
+
+    /**
      * Adjustment requests raised against this target.
      */
     public function adjustmentRequests(): HasMany

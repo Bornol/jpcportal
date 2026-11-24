@@ -4,11 +4,14 @@ namespace App\Services\Notifications;
 
 use App\Enums\Role as RoleEnum;
 use App\Models\Notification;
+use App\Models\EmployeeTargetRemovalRequest;
 use App\Models\Role;
 use App\Models\Task;
 use App\Models\TaskAssignment;
 use App\Models\TaskReview;
 use App\Models\User;
+use App\Notifications\Targets\TargetRemovalDecisionNotification;
+use App\Notifications\Targets\TargetRemovalRequestedNotification;
 use App\Notifications\Tasks\TaskApprovedNotification;
 use App\Notifications\Tasks\TaskAssignedNotification;
 use App\Notifications\Tasks\TaskCancelledNotification;
@@ -115,6 +118,49 @@ class NotificationService
             ->filter()
             ->unique('id')
             ->each(fn (User $user) => $user->notify(new TaskCancelledNotification($task, $user)));
+    }
+
+    /**
+     * Department Head(s) of the request's department are notified when an
+     * employee asks to retire a KPI target.
+     */
+    public function sendTargetRemovalRequested(EmployeeTargetRemovalRequest $request): void
+    {
+        $this->departmentHeadUsers((int) $request->department_id)
+            ->each(fn (User $user) => $user->notify(new TargetRemovalRequestedNotification($request, $user)));
+    }
+
+    /**
+     * The requesting employee is notified of the Department Head's decision.
+     */
+    public function sendTargetRemovalDecision(EmployeeTargetRemovalRequest $request): void
+    {
+        $employeeUser = $request->employee?->user;
+
+        if ($employeeUser) {
+            $employeeUser->notify(new TargetRemovalDecisionNotification($request, $employeeUser));
+        }
+    }
+
+    /**
+     * @return Collection<int, User>
+     */
+    private function departmentHeadUsers(int $departmentId): Collection
+    {
+        if ($departmentId <= 0) {
+            return collect();
+        }
+
+        $headRoleId = $this->roleId(RoleEnum::DepartmentHead);
+
+        if (! $headRoleId) {
+            return collect();
+        }
+
+        return User::query()
+            ->where('role_id', $headRoleId)
+            ->whereHas('employee', fn ($q) => $q->where('department_id', $departmentId))
+            ->get();
     }
 
     /**

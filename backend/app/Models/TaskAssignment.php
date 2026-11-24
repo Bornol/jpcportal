@@ -116,6 +116,22 @@ class TaskAssignment extends Model
     }
 
     /**
+     * Immutable AI requirement assessments recorded for this assignment.
+     */
+    public function assessments(): HasMany
+    {
+        return $this->hasMany(TaskProgressAssessment::class);
+    }
+
+    /**
+     * The newest requirement assessment for this assignment.
+     */
+    public function latestAssessment(): \Illuminate\Database\Eloquent\Relations\HasOne
+    {
+        return $this->hasOne(TaskProgressAssessment::class)->latestOfMany();
+    }
+
+    /**
      * Assignments still in assigned state.
      */
     public function scopeAssigned(Builder $query): Builder

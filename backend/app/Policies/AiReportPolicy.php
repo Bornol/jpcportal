@@ -9,10 +9,10 @@ class AiReportPolicy
 {
     public function summarize(User $user, Report $report)
     {
-        if ($user->hasAnyRole(['admin', 'hr', 'department_head'])) {
+        if ($user->hasAnyRole(['admin'])) {
             return true;
         }
 
-return $user->employee && $user->employee->id === $report->employee_id;
+        return $user->employee && $user->employee->id === $report->employee_id;
     }
 }

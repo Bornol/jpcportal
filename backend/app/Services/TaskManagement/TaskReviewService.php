@@ -6,6 +6,7 @@ use App\Events\TaskManagement\TaskReviewed;
 use App\Exceptions\TaskManagement\InvalidTaskReviewException;
 use App\Models\Employee;
 use App\Models\TaskAssignment;
+use App\Models\TaskProgressAssessment;
 use App\Models\TaskReview;
 use App\Models\User;
 use App\Services\ActivityLogs\ActivityLogService;
@@ -45,6 +46,12 @@ class TaskReviewService
                 'completed_at' => now(),
             ]);
 
+            // Approval is a manual confirmation of the latest AI assessment.
+            // The percentage stays at 100 because a reviewer explicitly
+            // accepted the work, but the assessment trail records who confirmed
+            // it so the AI result is never mistaken for a human decision.
+            $this->confirmLatestAssessment($assignment, $reviewer, 'confirmed', $remarks);
+
             $this->recordActivity($assignment, $reviewer, 'approved', $remarks);
             app(TaskService::class)->syncAggregateStatus($assignment->task);
             TaskReviewed::dispatch($assignment->fresh(), $reviewer, $review);
@@ -80,6 +87,8 @@ class TaskReviewService
                 'completed_at' => null,
             ]);
 
+            $this->confirmLatestAssessment($assignment, $reviewer, 'rejected', $remarks);
+
             $this->recordActivity($assignment, $reviewer, 'rejected', $remarks);
             app(TaskService::class)->syncAggregateStatus($assignment->task);
             TaskReviewed::dispatch($assignment->fresh(), $reviewer, $review);
@@ -113,6 +122,8 @@ class TaskReviewService
                 // completion stamp until the work is approved again.
                 'completed_at' => null,
             ]);
+
+            $this->confirmLatestAssessment($assignment, $reviewer, 'revision_required', $remarks);
 
             $this->recordActivity($assignment, $reviewer, 'needs_revision', $remarks);
             app(TaskService::class)->syncAggregateStatus($assignment->task);
@@ -151,6 +162,31 @@ class TaskReviewService
         if (! in_array($assignment->status, ['submitted', 'under_review'], true)) {
             throw InvalidTaskReviewException::invalidState($assignment->status);
         }
+    }
+
+    /**
+     * Stamp the reviewer decision onto the latest immutable AI assessment.
+     *
+     * This does not change the AI-calculated percentage or its requirement
+     * findings; it appends the human confirmation that the requirement asks
+     * for, keeping AI output and reviewer decisions separately auditable.
+     */
+    private function confirmLatestAssessment(
+        TaskAssignment $assignment,
+        User $reviewer,
+        string $decision,
+        ?string $remarks,
+    ): void {
+        $assessment = TaskProgressAssessment::query()
+            ->where('task_assignment_id', $assignment->id)
+            ->latest('id')
+            ->first();
+
+        if (! $assessment instanceof TaskProgressAssessment) {
+            return;
+        }
+
+        app(TaskRequirementProgressService::class)->confirm($assessment, $reviewer, $decision, $remarks);
     }
 
     private function recordActivity(

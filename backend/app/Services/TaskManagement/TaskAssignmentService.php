@@ -10,11 +10,13 @@ use App\Exceptions\TaskManagement\TaskNotAssignableException;
 use App\Models\Employee;
 use App\Models\Task;
 use App\Models\TaskAssignment;
+use App\Models\TaskSubmission;
 use App\Models\User;
 use App\Services\ActivityLogs\ActivityLogService;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Throwable;
 
 class TaskAssignmentService
 {
@@ -139,18 +141,20 @@ class TaskAssignmentService
             throw new \RuntimeException('Cannot submit assignments for cancelled tasks.');
         }
 
-        return DB::transaction(function () use ($assignment, $employee, $remarks, $submission, $files) {
+        [$fresh, $createdSubmission] = DB::transaction(function () use ($assignment, $employee, $remarks, $submission, $files) {
             $assignment->update([
                 'status' => 'submitted',
-                // A submitted assignment is complete from the employee's side.
-                // Approval (not submission) is what stamps completed_at.
-                'progress_percentage' => 100,
+                // Progress is no longer forced to 100 on submission. It is
+                // calculated from validated requirements after the AI reviews
+                // the submitted evidence. Approval stamps completed_at.
                 'completed_at' => null,
                 'remarks' => $remarks,
             ]);
 
+            $created = null;
+
             if ($submission !== []) {
-                app(TaskSubmissionService::class)->create(
+                $created = app(TaskSubmissionService::class)->create(
                     $assignment,
                     (int) ($employee->user_id ?? $employee->user?->id),
                     $submission,
@@ -162,10 +166,14 @@ class TaskAssignmentService
 
             app(TaskService::class)->syncAggregateStatus($assignment->task);
 
-            TaskSubmitted::dispatch($assignment->fresh());
-
-            return $assignment->fresh();
+            return [$assignment->fresh(), $created];
         });
+
+        $this->recalculate($fresh, 'task_submission', $createdSubmission, $employee->user);
+
+        TaskSubmitted::dispatch($fresh->fresh());
+
+        return $fresh->fresh();
     }
 
     /**
@@ -182,16 +190,17 @@ class TaskAssignmentService
             throw InvalidTaskStatusTransitionException::from($assignment->status, 'submitted');
         }
 
-        return DB::transaction(function () use ($assignment, $employee, $submission, $files) {
+        [$fresh, $createdSubmission] = DB::transaction(function () use ($assignment, $employee, $submission, $files) {
             $assignment->update([
                 'status' => 'submitted',
-                'progress_percentage' => 100,
                 'completed_at' => null,
                 'remarks' => null,
             ]);
 
+            $created = null;
+
             if ($submission !== []) {
-                app(TaskSubmissionService::class)->create(
+                $created = app(TaskSubmissionService::class)->create(
                     $assignment,
                     (int) ($employee->user_id ?? $employee->user?->id),
                     $submission,
@@ -203,10 +212,14 @@ class TaskAssignmentService
 
             app(TaskService::class)->syncAggregateStatus($assignment->task);
 
-            TaskResubmitted::dispatch($assignment->fresh());
-
-            return $assignment->fresh();
+            return [$assignment->fresh(), $created];
         });
+
+        $this->recalculate($fresh, 'task_resubmission', $createdSubmission, $employee->user);
+
+        TaskResubmitted::dispatch($fresh->fresh());
+
+        return $fresh->fresh();
     }
 
     /**
@@ -216,6 +229,31 @@ class TaskAssignmentService
     {
         if ($assignment->employee_id !== $employee->id) {
             throw new \RuntimeException('Employee does not own this assignment.');
+        }
+    }
+
+    /**
+     * Recalculate evidence-based progress after a submission/resubmission.
+     *
+     * Assessment failures must never roll back a valid submission: the report
+     * workflow keeps working and the error is logged for operators.
+     */
+    private function recalculate(
+        TaskAssignment $assignment,
+        string $trigger,
+        ?TaskSubmission $submission,
+        ?User $actor,
+    ): void {
+        try {
+            app(TaskRequirementProgressService::class)->assess(
+                $assignment,
+                $trigger,
+                $submission,
+                null,
+                $actor,
+            );
+        } catch (Throwable $exception) {
+            report($exception);
         }
     }
 

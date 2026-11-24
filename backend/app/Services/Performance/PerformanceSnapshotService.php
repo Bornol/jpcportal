@@ -7,8 +7,14 @@ use App\Models\AuditLog;
 use App\Models\Employee;
 use App\Models\EmployeePerformanceRecord;
 use App\Models\EmployeeProgressSnapshot;
+use App\Models\EmployeeTarget;
 use App\Models\PerformancePeriod;
 use App\Models\PerformanceScoreBreakdown;
+use App\Models\Report;
+use App\Models\ReportApproval;
+use App\Models\TaskAssignment;
+use App\Models\TaskReview;
+use App\Models\TaskSubmission;
 use App\Models\User;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -163,6 +169,113 @@ class PerformanceSnapshotService
 
             return $record;
         });
+    }
+
+    /**
+     * Return the period record, recalculating it first when source data
+     * (tasks, submissions, reviews, reports, approvals, targets) has changed
+     * since the last snapshot. Historical records with no newer evidence are
+     * returned untouched.
+     */
+    public function refreshIfStale(Employee $employee, PerformancePeriod $period): EmployeePerformanceRecord
+    {
+        $record = EmployeePerformanceRecord::query()
+            ->where('employee_id', $employee->id)
+            ->where('performance_period_id', $period->id)
+            ->first();
+
+        // Closed/finalized periods keep their official historical snapshot.
+        if ($record !== null && ($period->status !== 'open' || ! $this->isStale($employee, $record))) {
+            return $record;
+        }
+
+        return $this->calculateEmployeePerformance($employee, $period);
+    }
+
+    /**
+     * Whether recorded evidence for the employee moved after the snapshot.
+     */
+    private function isStale(Employee $employee, EmployeePerformanceRecord $record): bool
+    {
+        $since = $record->calculated_at ?? $record->updated_at ?? $record->created_at;
+
+        if ($since === null) {
+            return true;
+        }
+
+        $assignmentIds = TaskAssignment::withTrashed()
+            ->where('employee_id', $employee->id)
+            ->select('id');
+
+        if (TaskAssignment::withTrashed()
+            ->where('employee_id', $employee->id)
+            ->where(function ($q) use ($since) {
+                $q->where('updated_at', '>=', $since)
+                    ->orWhere('completed_at', '>=', $since)
+                    ->orWhere('deleted_at', '>=', $since);
+            })
+            ->exists()) {
+            return true;
+        }
+
+        if (TaskSubmission::query()
+            ->whereIn('task_assignment_id', $assignmentIds)
+            ->where(function ($q) use ($since) {
+                $q->where('updated_at', '>=', $since)
+                    ->orWhere('submitted_at', '>=', $since)
+                    ->orWhere('created_at', '>=', $since);
+            })
+            ->exists()) {
+            return true;
+        }
+
+        if (TaskReview::query()
+            ->whereIn('task_assignment_id', $assignmentIds)
+            ->where(function ($q) use ($since) {
+                $q->where('reviewed_at', '>=', $since)
+                    ->orWhere('updated_at', '>=', $since)
+                    ->orWhere('created_at', '>=', $since);
+            })
+            ->exists()) {
+            return true;
+        }
+
+        if (Report::withTrashed()
+            ->where('employee_id', $employee->id)
+            ->where(function ($q) use ($since) {
+                $q->where('updated_at', '>=', $since)
+                    ->orWhere('submitted_at', '>=', $since)
+                    ->orWhere('approved_at', '>=', $since)
+                    ->orWhere('rejected_at', '>=', $since)
+                    ->orWhere('deleted_at', '>=', $since);
+            })
+            ->exists()) {
+            return true;
+        }
+
+        $reportIds = Report::withTrashed()
+            ->where('employee_id', $employee->id)
+            ->select('id');
+
+        if (ReportApproval::query()
+            ->whereIn('report_id', $reportIds)
+            ->where(function ($q) use ($since) {
+                $q->where('approved_at', '>=', $since)
+                    ->orWhere('updated_at', '>=', $since)
+                    ->orWhere('created_at', '>=', $since);
+            })
+            ->exists()) {
+            return true;
+        }
+
+        return EmployeeTarget::withTrashed()
+            ->where('employee_id', $employee->id)
+            ->where(function ($q) use ($since) {
+                $q->where('updated_at', '>=', $since)
+                    ->orWhere('created_at', '>=', $since)
+                    ->orWhere('deleted_at', '>=', $since);
+            })
+            ->exists();
     }
 
     /**

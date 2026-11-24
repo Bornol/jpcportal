@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { createMyReport, getMyTasks, submitMyReport } from '../../services/employeePortalService'
 import type { CreateReportPayload, EmployeePortalTask } from '../../services/employeePortalService'
 import { clearSummaryTransfer, getSummaryTransfer } from '../../services/employeeAiAssistantService'
+import { ApiError } from '../../services/api'
 import { PATHS } from '../../routes/paths'
 
 type FormState = {
@@ -29,6 +30,53 @@ const initialForm: FormState = {
   challenges_encountered: '',
   next_plans: '',
   references: '',
+}
+
+/** Fields the backend checks when a report is submitted (attachments are not one of them). */
+const SUBMIT_REQUIRED: Array<[keyof FormState, string]> = [
+  ['report_type', 'Report type is required.'],
+  ['reporting_period', 'Reporting period is required.'],
+  ['report_description', 'Report description is required.'],
+  ['accomplishments', 'Accomplishments are required.'],
+  ['completed_tasks', 'Completed tasks are required.'],
+  ['challenges_encountered', 'Challenges encountered are required.'],
+  ['next_plans', 'Next plans are required.'],
+]
+
+const FORM_FIELDS: Array<keyof FormState> = [
+  'task_id',
+  'title',
+  'report_type',
+  'reporting_period',
+  'report_description',
+  'accomplishments',
+  'completed_tasks',
+  'challenges_encountered',
+  'next_plans',
+  'references',
+]
+
+/** Map Laravel's `errors` object onto the matching form fields. */
+function serverFieldErrors(error: unknown): Partial<Record<keyof FormState, string>> {
+  if (!(error instanceof ApiError) || !error.details || typeof error.details !== 'object') {
+    return {}
+  }
+
+  const details = error.details as Record<string, unknown>
+  const mapped: Partial<Record<keyof FormState, string>> = {}
+
+  for (const key of FORM_FIELDS) {
+    const value = details[key]
+    const message = Array.isArray(value)
+      ? value.find((item): item is string => typeof item === 'string')
+      : value
+
+    if (typeof message === 'string' && message.trim() !== '') {
+      mapped[key] = message
+    }
+  }
+
+  return mapped
 }
 
 function sectionText(content: string, labels: string[]): string {
@@ -124,12 +172,26 @@ export default function EmployeeCreateReportPage() {
     attachments,
   })
 
-  const validate = (_forSubmit: boolean = false) => {
+  const validate = (forSubmit: boolean = false) => {
     const next: Partial<Record<keyof FormState, string>> = {}
     if (!form.task_id) next.task_id = 'Select the task this report is for.'
     if (!form.title.trim()) next.title = 'Report title is required.'
+
+    if (forSubmit) {
+      for (const [key, message] of SUBMIT_REQUIRED) {
+        if (!form[key].trim()) next[key] = message
+      }
+    }
+
     setFieldErrors(next)
     return Object.keys(next).length === 0
+  }
+
+  const showServerErrors = (e: unknown) => {
+    const mapped = serverFieldErrors(e)
+    if (Object.keys(mapped).length > 0) {
+      setFieldErrors((current) => ({ ...current, ...mapped }))
+    }
   }
 
   const handleSaveDraft = async () => {
@@ -141,6 +203,7 @@ export default function EmployeeCreateReportPage() {
       setDraftId(report?.id ?? null)
       setAttachments([])
     } catch (e) {
+      showServerErrors(e)
       setError(e instanceof Error ? e.message : 'Failed to save draft.')
     } finally {
       setSaving(false)
@@ -161,6 +224,7 @@ export default function EmployeeCreateReportPage() {
       }
       navigate(PATHS.employeeReports)
     } catch (e) {
+      showServerErrors(e)
       setError(e instanceof Error ? e.message : 'Failed to submit report.')
     } finally {
       setSubmitting(false); setConfirm(false)
@@ -199,7 +263,7 @@ export default function EmployeeCreateReportPage() {
             <label className="mb-1 block text-sm font-semibold text-gray-700">Related Task *</label>
             <select value={form.task_id} onChange={(e) => setField('task_id', e.target.value)} className={inputClass('task_id')}>
               <option value="">Select task...</option>
-              {tasks.map((t) => <option key={t.id} value={t.id}>{t.title ?? `Task #${t.id}`}</option>)}
+              {tasks.map((t) => <option key={t.id} value={t.task_id}>{t.title ?? `Task #${t.task_id}`}</option>)}
             </select>
             {fieldErrors.task_id && <p className="mt-1 text-xs text-red-600">{fieldErrors.task_id}</p>}
           </div>

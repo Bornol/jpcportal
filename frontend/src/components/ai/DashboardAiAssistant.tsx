@@ -3,7 +3,7 @@ import { useAiChat } from '../../hooks/ai/useAiChat'
 import { useAuth } from '../../auth/useAuth'
 import { AiChatInput } from './AiChatInput'
 import { AiTypingIndicator } from './AiTypingIndicator'
-import { sanitize } from '../../utils/ai/sanitizeAiContent'
+import { AiMarkdown } from './AiMarkdown'
 import { JpcAideLogo, JPC_AIDE_NAME, JPC_AIDE_TAGLINE } from './JpcAideLogo'
 import { getAiLanguagePreference, type AiLanguagePreference } from '../../api/ai/aiLanguagePreferenceApi'
 import { getAiUsage, type AiUsageStatus } from '../../api/ai/aiChatApi'
@@ -149,7 +149,7 @@ export function DashboardAiAssistant({ scope, className = '' }: DashboardAiAssis
                     <JpcAideLogo size={14} />
                     <span>{JPC_AIDE_NAME}</span>
                   </div>
-                  <div className="whitespace-pre-wrap leading-6">{greeting}</div>
+                  <div className="leading-6"><AiMarkdown content={greeting} /></div>
                   <p className="mt-3 text-sm font-medium text-slate-900">Type your message below to get started.</p>
                 </div>
               </div>
@@ -164,7 +164,7 @@ export function DashboardAiAssistant({ scope, className = '' }: DashboardAiAssis
                       className={`flex ${isUser ? 'justify-end' : 'justify-start'}`}
                     >
                       <div
-                        className={`max-w-[85%] rounded-xl px-3 py-2 text-sm shadow-sm ${
+                        className={`min-w-0 max-w-[85%] rounded-xl px-3 py-2 text-sm shadow-sm ${
                           isUser
                             ? 'rounded-br-none bg-blue-600 text-white'
                             : 'rounded-bl-none border border-slate-200 bg-white text-slate-800'
@@ -176,7 +176,11 @@ export function DashboardAiAssistant({ scope, className = '' }: DashboardAiAssis
                             <span>{JPC_AIDE_NAME}</span>
                           </div>
                         )}
-                        <div className="whitespace-pre-wrap leading-6">{sanitize(message.content)}</div>
+                        {isUser ? (
+                          <div className="whitespace-pre-wrap break-words leading-6">{message.content}</div>
+                        ) : (
+                          <AiMarkdown content={message.content} className="leading-6" />
+                        )}
                       </div>
                     </div>
                   )

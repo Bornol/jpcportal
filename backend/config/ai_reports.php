@@ -1,5 +1,41 @@
 <?php
 
+/*
+|--------------------------------------------------------------------------
+| Provider endpoint resolution
+|--------------------------------------------------------------------------
+|
+| AI_ENDPOINT is the explicit, full chat-completions URL. When it is absent
+| we fall back to AI_BASE_URL, then to a known provider default. This keeps
+| the documented setup (AI_PROVIDER=groq + AI_API_KEY + AI_MODEL) working
+| without forcing operators to duplicate the endpoint in the environment.
+|
+*/
+$aiProvider = strtolower(trim((string) env('AI_PROVIDER', 'fake')));
+$aiEndpoint = trim((string) env('AI_ENDPOINT', ''));
+$aiBaseUrl = trim((string) env('AI_BASE_URL', ''));
+
+if ($aiEndpoint === '') {
+    $providerEndpoints = [
+        'groq' => 'https://api.groq.com/openai/v1/chat/completions',
+        'openai' => 'https://api.openai.com/v1/chat/completions',
+        'openrouter' => 'https://openrouter.ai/api/v1/chat/completions',
+        'deepseek' => 'https://api.deepseek.com/v1/chat/completions',
+        'mistral' => 'https://api.mistral.ai/v1/chat/completions',
+        'together' => 'https://api.together.xyz/v1/chat/completions',
+        'google' => 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions',
+        'gemini' => 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions',
+    ];
+
+    if ($aiBaseUrl !== '') {
+        $aiEndpoint = str_contains($aiBaseUrl, '/chat/completions')
+            ? $aiBaseUrl
+            : rtrim($aiBaseUrl, '/').'/chat/completions';
+    } elseif (isset($providerEndpoints[$aiProvider])) {
+        $aiEndpoint = $providerEndpoints[$aiProvider];
+    }
+}
+
 return [
 
     /*
@@ -68,10 +104,10 @@ return [
     'ai' => [
         // 'fake' (default, deterministic, offline), 'openai' or any OpenAI
         // compatible endpoint via AI_ENDPOINT.
-        'provider' => env('AI_PROVIDER', 'fake'),
+        'provider' => $aiProvider,
         'model' => env('AI_MODEL', 'jpc-analysis-v1'),
         'http' => [
-            'endpoint' => env('AI_ENDPOINT'),
+            'endpoint' => $aiEndpoint !== '' ? $aiEndpoint : null,
             'api_key' => env('AI_API_KEY'),
             'organization' => env('AI_ORGANIZATION'),
             'timeout' => (int) env('AI_TIMEOUT', 120),

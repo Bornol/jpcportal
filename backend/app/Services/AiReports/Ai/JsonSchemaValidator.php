@@ -31,6 +31,14 @@ final class JsonSchemaValidator
 
     public const SEVERITIES = ['low', 'medium', 'high'];
 
+    public const REQUIREMENT_STATUSES = [
+        'not_started',
+        'partially_completed',
+        'completed',
+        'needs_revision',
+        'unable_to_verify',
+    ];
+
     private const SUMMARY_KEYS = [
         'overview',
         'key_activities',
@@ -125,6 +133,79 @@ final class JsonSchemaValidator
             'explanation' => $this->nullableString($data, 'explanation') ?? '',
             'recommendations' => $this->stringList($data, 'recommendations'),
             'issues' => $this->issues($data['issues'] ?? []),
+        ];
+    }
+
+    /**
+     * Validate and normalize a requirement progress assessment payload.
+     *
+     * @param  array<string, mixed>  $data
+     * @param  list<int|string>  $requirementIds
+     * @return array<string, mixed>
+     *
+     * @throws AiOutputException
+     */
+    public function requirementAssessment(array $data, array $requirementIds): array
+    {
+        $allowed = array_map(fn ($id) => (string) $id, $requirementIds);
+        $rows = $data['requirements'] ?? null;
+
+        if (! is_array($rows)) {
+            throw new AiOutputException('AI output field "requirements" must be a list.');
+        }
+
+        $normalised = [];
+
+        foreach ($rows as $index => $row) {
+            if (! is_array($row)) {
+                throw new AiOutputException("AI output requirement #{$index} must be an object.");
+            }
+
+            $id = $row['requirement_id'] ?? null;
+
+            if (! is_int($id) && ! is_string($id)) {
+                throw new AiOutputException("AI output requirement #{$index} is missing requirement_id.");
+            }
+
+            if (! in_array((string) $id, $allowed, true)) {
+                throw new AiOutputException("AI output requirement #{$index} references an unknown requirement.");
+            }
+
+            $status = $this->enumValue($row['status'] ?? null, self::REQUIREMENT_STATUSES, "requirements.{$index}.status");
+            $ratio = $this->score("requirements.{$index}.completion_ratio", $row['completion_ratio'] ?? 0);
+            $evidence = $this->nullableString($row, 'evidence') ?? '';
+            $explanation = $this->nullableString($row, 'explanation') ?? '';
+
+            // A completion claim without a concrete evidence reference is not
+            // verification. Downgrade rather than trusting the label.
+            if ($status === 'completed' && trim($evidence) === '') {
+                $status = 'unable_to_verify';
+                $ratio = 0.0;
+                $explanation = trim($explanation.' No evidence reference was supplied; completion is unverified.');
+            }
+
+            if ($status === 'completed') {
+                $ratio = 1.0;
+            } elseif ($status !== 'partially_completed') {
+                $ratio = 0.0;
+            }
+
+            $normalised[(string) $id] = [
+                'requirement_id' => is_int($id) ? $id : (int) $id,
+                'status' => $status,
+                'completion_ratio' => round($ratio, 4),
+                'evidence' => $evidence,
+                'explanation' => $explanation,
+                'recommendation' => $this->nullableString($row, 'recommendation') ?? '',
+            ];
+        }
+
+        return [
+            'summary' => $this->nullableString($data, 'summary') ?? '',
+            'confidence' => $this->score('confidence', $data['confidence'] ?? 0),
+            'requirements' => $normalised,
+            'unsupported_claims' => $this->stringList($data, 'unsupported_claims'),
+            'next_steps' => $this->stringList($data, 'next_steps'),
         ];
     }
 

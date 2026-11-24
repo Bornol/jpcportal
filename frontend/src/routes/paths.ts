@@ -49,6 +49,7 @@ export const PATHS = {
   departmentHeadReportsCenter: '/department-head/reports-center',
   departmentHeadEscalations: '/department-head/escalations',
   departmentHeadManagementSummary: '/department-head/management-summary',
+  departmentHeadCalendar: '/department-head/calendar',
 
   // Administration Portal (Phase 3.3-Y)
   adminExecutiveDashboard: '/admin/dashboard',

@@ -24,7 +24,6 @@ import ActivityLogsPage from './pages/ActivityLogsPage'
 import SettingsPage from './pages/SettingsPage'
 import HrDashboardPage from './pages/hr/HrDashboardPage'
 import HrAchievementsPage from './pages/hr/HrAchievementsPage'
-import { HrCalendarPage } from './pages/hr/HrCalendarPage'
 import NotFoundPage from './pages/NotFoundPage'
 
 // Phase 3.3-V Employee Portal Pages
@@ -38,7 +37,7 @@ import EmployeeAIInsightsPage from './pages/employee/EmployeeAIInsightsPage'
 import EmployeeAiAssistantPage from './pages/employee/EmployeeAiAssistantPage'
 import EmployeeTargetsPage from './pages/employee/EmployeeTargetsPage'
 import EmployeeAchievementsPage from './pages/employee/EmployeeAchievementsPage'
-import EmployeeCalendarPage from './pages/employee/EmployeeCalendarPage'
+import UnifiedCalendarPage from './pages/calendar/UnifiedCalendarPage'
 import EmployeeNotificationsPage from './pages/employee/EmployeeNotificationsPage'
 import EmployeeProfilePage from './pages/employee/EmployeeProfilePage'
 import EmployeeSecurityPage from './pages/employee/EmployeeSecurityPage'
@@ -69,7 +68,6 @@ import AdminEmployeeProgressPage from './pages/admin/AdminEmployeeProgressPage'
 import AdminTaskMonitoringPage from './pages/admin/AdminTaskMonitoringPage'
 import AdminTaskCreatePage from './pages/admin/AdminTaskCreatePage'
 import AdminReportMonitoringPage from './pages/admin/AdminReportMonitoringPage'
-import AdminCalendarPage from './pages/admin/AdminCalendarPage'
 import AdminAchievementsPage from './pages/admin/AdminAchievementsPage'
 import AdminNotificationsPage from './pages/admin/AdminNotificationsPage'
 import AdminPeoplePage from './pages/admin/AdminPeoplePage'
@@ -329,8 +327,8 @@ export default function App() {
           <Route
             path={PATHS.employeeCalendar}
             element={
-              <ProtectedRoute permission="reports.view">
-                <EmployeeCalendarPage />
+              <ProtectedRoute permission="calendar.view">
+                <UnifiedCalendarPage />
               </ProtectedRoute>
             }
           />
@@ -480,6 +478,14 @@ export default function App() {
               </ProtectedRoute>
             }
           />
+          <Route
+            path={PATHS.departmentHeadCalendar}
+            element={
+              <ProtectedRoute role={['department_head', 'admin']} permission="calendar.view">
+                <UnifiedCalendarPage />
+              </ProtectedRoute>
+            }
+          />
 
           {/* Phase 3.3-Y Administration Portal Routes */}
           <Route
@@ -557,8 +563,8 @@ export default function App() {
           <Route
             path={PATHS.adminCalendar}
             element={
-              <ProtectedRoute role="admin">
-                <AdminCalendarPage />
+              <ProtectedRoute role="admin" permission="calendar.view">
+                <UnifiedCalendarPage />
               </ProtectedRoute>
             }
           />
@@ -858,8 +864,8 @@ export default function App() {
           <Route
             path={PATHS.hrCalendar}
             element={
-              <ProtectedRoute role="hr" permission="hr.dashboard.view">
-                <HrCalendarPage />
+              <ProtectedRoute role="hr" permission="calendar.view">
+                <UnifiedCalendarPage />
               </ProtectedRoute>
             }
           />

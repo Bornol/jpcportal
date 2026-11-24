@@ -20,14 +20,20 @@ class AiSimilarityResult extends Model
     protected $fillable = [
         'report_id',
         'compared_report_id',
+        'similarity_score',
+        'status',
+        'explanation',
+        'matched_passages',
     ];
 
     /**
-     * Similarity result fields written only by the AI service.
+     * Similarity result fields are written only by the AI similarity service.
+     * They are intentionally not guarded at the model layer so the service
+     * can persist them atomically with updateOrCreate().
      *
      * @var list<string>
      */
-    protected $guarded = ['similarity_score', 'status', 'explanation'];
+    protected $guarded = [];
 
     /**
      * Get the attributes that should be cast.
@@ -38,6 +44,7 @@ class AiSimilarityResult extends Model
     {
         return [
             'similarity_score' => 'decimal:4',
+            'matched_passages' => 'array',
         ];
     }
 

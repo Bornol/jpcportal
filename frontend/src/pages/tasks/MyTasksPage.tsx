@@ -42,8 +42,9 @@ function MyTasksContent({ employeeId }: { employeeId: number }) {
       <div className="page__intro">
         <h2>My Tasks</h2>
         <p>
-          Every task assigned to you. Open a task to accept, start, update
-          progress, submit or resubmit your work.
+          Every task assigned to you. Open a task to accept, start, submit or
+          resubmit your work. Progress is validated automatically from the
+          evidence you submit.
         </p>
       </div>
 

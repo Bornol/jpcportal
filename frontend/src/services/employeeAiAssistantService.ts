@@ -1,6 +1,20 @@
-import { apiRequest, toQueryString } from './api'
+import { apiRequest, downloadFile, toQueryString } from './api'
 
 const BASE = '/employee/ai-assistant'
+
+export interface EmployeeAiAttachment {
+  id: number | string
+  original_filename: string
+  mime_type: string | null
+  file_size: number | null
+  extension: string | null
+  processing_status: 'pending' | 'processing' | 'completed' | 'unsupported' | 'failed' | string
+  processing_error?: string | null
+  /** External shared link. Never rendered as trusted content. */
+  url?: string | null
+  download_url?: string | null
+  created_at?: string | null
+}
 
 export interface EmployeeAiMessage {
   id: number | string
@@ -9,6 +23,7 @@ export interface EmployeeAiMessage {
   content: string
   intent?: string | null
   tool_results?: unknown
+  attachments?: EmployeeAiAttachment[]
   created_at: string
 }
 
@@ -88,14 +103,30 @@ export const employeeAiAssistantService = {
     conversationId: string | number | null,
     message: string,
     languagePreference?: string | null,
+    attachments: File[] = [],
+    links: string[] = [],
   ): Promise<EmployeeAiChatResponse> {
+    let body: FormData | Record<string, unknown> = {
+      conversation_id: conversationId,
+      message,
+      ...(languagePreference ? { language_preference: languagePreference } : {}),
+    }
+
+    if (attachments.length > 0 || links.length > 0) {
+      const formData = new FormData()
+      if (conversationId !== null && conversationId !== undefined && String(conversationId) !== '') {
+        formData.append('conversation_id', String(conversationId))
+      }
+      formData.append('message', message)
+      if (languagePreference) formData.append('language_preference', languagePreference)
+      attachments.forEach((file) => formData.append('attachments[]', file, file.name))
+      links.forEach((link) => formData.append('links[]', link))
+      body = formData
+    }
+
     const response = await apiRequest<EmployeeAiChatResponse>(`${BASE}/chat`, {
       method: 'POST',
-      body: {
-        conversation_id: conversationId,
-        message,
-        ...(languagePreference ? { language_preference: languagePreference } : {}),
-      },
+      body,
     })
     return (response.data as EmployeeAiChatResponse) ?? (response as unknown as EmployeeAiChatResponse)
   },
@@ -161,5 +192,12 @@ export const employeeAiAssistantService = {
   async getUsage(): Promise<EmployeeAiUsageStatus | null> {
     const response = await apiRequest<EmployeeAiUsageStatus>(`${BASE}/usage`, { method: 'GET' })
     return (response.data as EmployeeAiUsageStatus) ?? null
+  },
+
+  downloadAttachment(attachment: EmployeeAiAttachment): Promise<void> {
+    if (!attachment.download_url) {
+      return Promise.reject(new Error('This attachment has no downloadable file.'))
+    }
+    return downloadFile(attachment.download_url.replace(/^\/api\/v1/, ''), attachment.original_filename)
   },
 }

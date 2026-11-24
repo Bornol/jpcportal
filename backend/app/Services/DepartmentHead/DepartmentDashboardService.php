@@ -2,7 +2,6 @@
 
 namespace App\Services\DepartmentHead;
 
-use App\Models\DepartmentTarget;
 use App\Models\Employee;
 use App\Models\Report;
 use App\Models\TaskAssignment;
@@ -12,7 +11,8 @@ use Carbon\Carbon;
 class DepartmentDashboardService
 {
     public function __construct(
-        private readonly DepartmentHeadContextService $context
+        private readonly DepartmentHeadContextService $context,
+        private readonly DepartmentTargetService $targetService,
     ) {}
 
     public function getDashboard(User $user, ?int $explicitDeptId = null): array
@@ -66,26 +66,22 @@ class DepartmentDashboardService
         $reviewedReports = $approvedReports + $revisionRequired + $reports->where('status', 'rejected')->count();
         $approvalRate = $reviewedReports > 0 ? round(($approvedReports / $reviewedReports) * 100, 1) : 0;
 
-        // Target
-        $target = DepartmentTarget::where('department_id', $department->id)
-            ->orderBy('id', 'desc')
-            ->first();
+        // Target — reuse the Department Targets service so the dashboard and the
+        // Dept Targets page always report the same verified-deliverable numbers.
+        $targetRows = $this->targetService->listTargets($user, [
+            'department_id' => $department->id,
+        ]);
+        $primaryTarget = $targetRows[0] ?? null;
 
-        $targetData = null;
-        if ($target) {
-            $targetVal = max(1, (int) ($target->target_value ?? 10));
-            $targetCompleted = min($targetVal, $completedAssignments);
-            $targetProgress = round(($targetCompleted / $targetVal) * 100, 1);
-            $targetData = [
-                'id' => $target->id,
-                'name' => $target->target_name ?? 'Department Target',
-                'target' => $targetVal,
-                'completed' => $targetCompleted,
-                'remaining' => max(0, $targetVal - $targetCompleted),
-                'progress_percent' => $targetProgress,
-                'is_at_risk' => $targetProgress < 50 && Carbon::now()->month >= 6,
-            ];
-        }
+        $targetData = $primaryTarget === null ? null : [
+            'id' => $primaryTarget['id'],
+            'name' => $primaryTarget['name'],
+            'target' => $primaryTarget['target'],
+            'completed' => $primaryTarget['completed'],
+            'remaining' => $primaryTarget['remaining'],
+            'progress_percent' => $primaryTarget['progress_percent'],
+            'is_at_risk' => $primaryTarget['is_at_risk'],
+        ];
 
         // Overdue Alerts
         $overdueAlerts = $overdueAssignments->map(function ($a) use ($now) {

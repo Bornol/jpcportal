@@ -40,15 +40,12 @@ class PerformanceController extends Controller
         $month = (int) ($request->query('month', now()->month));
 
         $period = PerformancePeriod::findOrCreateMonthly($year, $month);
-        $record = EmployeePerformanceRecord::where('employee_id', $employee->id)
-            ->where('performance_period_id', $period->id)
-            ->with(['breakdowns'])
-            ->first();
 
-        if (! $record) {
-            $record = $this->snapshotService->calculateEmployeePerformance($employee, $period);
-            $record->load('breakdowns');
-        }
+        // Recalculate when tasks, submissions, reviews, reports, approvals or
+        // targets changed after the stored snapshot; otherwise the historical
+        // record is returned untouched.
+        $record = $this->snapshotService->refreshIfStale($employee, $period);
+        $record->load('breakdowns');
 
         // Get personal badges
         $badges = $employee->employeeBadges()
@@ -202,15 +199,11 @@ class PerformanceController extends Controller
         $month = (int) ($request->query('month', now()->month));
 
         $period = PerformancePeriod::findOrCreateMonthly($year, $month);
-        $record = EmployeePerformanceRecord::where('employee_id', $employee->id)
-            ->where('performance_period_id', $period->id)
-            ->with(['breakdowns', 'employee.department', 'employee.position'])
-            ->first();
 
-        if (! $record) {
-            $record = $this->snapshotService->calculateEmployeePerformance($employee, $period);
-            $record->load(['breakdowns', 'employee.department', 'employee.position']);
-        }
+        // Keep the manager-facing detail view consistent with My Performance:
+        // refresh only when newer source evidence exists.
+        $record = $this->snapshotService->refreshIfStale($employee, $period);
+        $record->load(['breakdowns', 'employee.department', 'employee.position']);
 
         $insights = $this->insightService->generateEmployeeInsights($employee, $period);
         $history = $this->getEmployeeTrendSeries($employee, $period, 6);

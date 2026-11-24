@@ -24,6 +24,11 @@ class AiChatMessage extends Model
         return $this->hasMany(AiChatToolCall::class, 'ai_chat_message_id');
     }
 
+    public function attachments()
+    {
+        return $this->hasMany(AiChatAttachment::class, 'message_id')->orderBy('id');
+    }
+
     public function isPublic()
     {
         return $this->is_visible !== false && $this->role !== AiMessageRole::System;

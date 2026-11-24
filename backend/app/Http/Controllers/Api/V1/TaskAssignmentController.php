@@ -13,7 +13,9 @@ use App\Http\Resources\Api\V1\TaskManagement\TaskSubmissionResource;
 use App\Models\Employee;
 use App\Models\Task;
 use App\Models\TaskAssignment;
+use App\Models\TaskProgressAssessment;
 use App\Services\TaskManagement\TaskAssignmentService;
+use App\Services\TaskManagement\TaskRequirementProgressService;
 use App\Services\TaskManagement\TaskReviewService;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
@@ -31,7 +33,7 @@ class TaskAssignmentController extends Controller
     {
         $this->authorize('viewAny', Task::class);
 
-        return ApiResponse::collection('Assignments retrieved successfully', TaskAssignmentResource::collection($task->assignments()->paginate(15)));
+        return ApiResponse::collection('Assignments retrieved successfully', TaskAssignmentResource::collection($task->assignments()->with('employee')->paginate(15)));
     }
 
     public function store(AssignTaskRequest $request, Task $task, TaskAssignmentService $service): JsonResponse
@@ -42,7 +44,7 @@ class TaskAssignmentController extends Controller
         $employee = Employee::query()->findOrFail($request->validated()['employee_id']);
         $assignment = $service->assignEmployee($task, $employee, $request->user(), $request->validated());
 
-        return ApiResponse::created('Assignment created successfully', new TaskAssignmentResource($assignment));
+        return ApiResponse::created('Assignment created successfully', new TaskAssignmentResource($assignment->load('employee')));
     }
 
     public function show(TaskAssignment $assignment): JsonResponse
@@ -57,7 +59,7 @@ class TaskAssignmentController extends Controller
         $this->authorize('accept', $assignment);
         $assignment = $service->acceptAssignment($assignment, $assignment->employee);
 
-        return ApiResponse::success('Assignment accepted successfully', new TaskAssignmentResource($assignment));
+        return ApiResponse::success('Assignment accepted successfully', new TaskAssignmentResource($assignment->load('employee')));
     }
 
     public function start(TaskAssignment $assignment, TaskAssignmentService $service): JsonResponse
@@ -65,7 +67,7 @@ class TaskAssignmentController extends Controller
         $this->authorize('start', $assignment);
         $assignment = $service->startAssignment($assignment, $assignment->employee);
 
-        return ApiResponse::success('Assignment started successfully', new TaskAssignmentResource($assignment));
+        return ApiResponse::success('Assignment started successfully', new TaskAssignmentResource($assignment->load('employee')));
     }
 
     public function submit(SubmitTaskRequest $request, TaskAssignment $assignment, TaskAssignmentService $service): JsonResponse
@@ -83,7 +85,7 @@ class TaskAssignmentController extends Controller
 
         return ApiResponse::success(
             'Assignment submitted successfully',
-            new TaskAssignmentResource($assignment->load(['submissions.attachments', 'submissions.submittedBy'])),
+            new TaskAssignmentResource($assignment->load(['employee', 'submissions.attachments', 'submissions.submittedBy'])),
         );
     }
 
@@ -117,7 +119,7 @@ class TaskAssignmentController extends Controller
 
         return ApiResponse::success(
             'Assignment resubmitted successfully',
-            new TaskAssignmentResource($assignment->load(['submissions.attachments', 'submissions.submittedBy'])),
+            new TaskAssignmentResource($assignment->load(['employee', 'submissions.attachments', 'submissions.submittedBy'])),
         );
     }
 
@@ -141,6 +143,47 @@ class TaskAssignmentController extends Controller
         $this->authorize('view', $assignment);
 
         return ApiResponse::collection('Progress history retrieved successfully', TaskProgressResource::collection($assignment->progress));
+    }
+
+    /**
+     * Read-only AI requirement assessment for this assignment.
+     *
+     * The same authoritative record is returned to the owning employee, the
+     * Department Head, HR and Admin according to the `view` policy.
+     */
+    public function assessment(TaskAssignment $assignment, TaskRequirementProgressService $service): JsonResponse
+    {
+        $this->authorize('view', $assignment);
+
+        return ApiResponse::success('Requirement assessment retrieved successfully', $service->present($assignment));
+    }
+
+    /**
+     * Record a reviewer confirmation/rejection for the latest AI assessment.
+     */
+    public function reviewAssessment(
+        Request $request,
+        TaskAssignment $assignment,
+        TaskProgressAssessment $assessment,
+        TaskRequirementProgressService $service,
+    ): JsonResponse {
+        $this->authorize('review', $assignment);
+
+        abort_unless(
+            (int) $assessment->task_assignment_id === (int) $assignment->id,
+            404,
+            'Assessment does not belong to this assignment.',
+        );
+
+        $data = $request->validate([
+            'decision' => ['required', 'in:confirmed,rejected,revision_required'],
+            'notes' => ['nullable', 'string', 'max:5000'],
+        ]);
+
+        return ApiResponse::success(
+            'Assessment review recorded successfully',
+            $service->confirm($assessment, $request->user(), $data['decision'], $data['notes'] ?? null),
+        );
     }
 
     public function reviews(TaskAssignment $assignment): JsonResponse

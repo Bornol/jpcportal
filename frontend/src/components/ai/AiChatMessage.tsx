@@ -1,5 +1,4 @@
-
-import { sanitize } from '../../utils/ai/sanitizeAiContent'
+import { AiMarkdown } from './AiMarkdown'
 import { JpcAideLogo, JPC_AIDE_NAME } from './JpcAideLogo'
 
 interface AiChatMessageProps {
@@ -17,12 +16,11 @@ export function AiChatMessage({ message }: AiChatMessageProps) {
   }
 
   const isUser = message.role === 'user'
-  const sanitizedContent = sanitize(message.content)
 
   return (
     <div className={`flex w-full my-4 ${isUser ? 'justify-end' : 'justify-start'}`}>
       <div
-        className={`max-w-[80%] rounded-lg p-4 text-sm shadow ${
+        className={`min-w-0 max-w-[80%] rounded-lg p-4 text-sm shadow ${
           isUser
             ? 'bg-blue-600 text-white rounded-br-none'
             : 'bg-white text-gray-800 border rounded-bl-none'
@@ -35,7 +33,11 @@ export function AiChatMessage({ message }: AiChatMessageProps) {
             <span className="rounded-full bg-indigo-50 px-1.5 py-0.5 text-[10px] font-bold normal-case text-indigo-600">AI-generated</span>
           </div>
         )}
-        <div className="whitespace-pre-wrap font-sans">{sanitizedContent}</div>
+        {isUser ? (
+          <div className="whitespace-pre-wrap break-words font-sans">{message.content}</div>
+        ) : (
+          <AiMarkdown content={message.content} />
+        )}
       </div>
     </div>
   )

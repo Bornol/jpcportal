@@ -34,6 +34,7 @@ class StoreDepartmentTaskRequest extends FormRequest
             'instructions' => ['nullable', 'string', 'max:5000'],
             'target_value' => ['nullable', 'numeric', 'min:0'],
             'target_unit' => ['nullable', 'string', 'max:50'],
+            'department_target_id' => ['nullable', 'integer', 'exists:department_targets,id'],
             'assigned_employee_ids' => ['required', 'array', 'min:1'],
             'assigned_employee_ids.*' => ['integer', 'distinct', 'exists:employees,id'],
             'department_id' => ['nullable', 'integer', 'exists:departments,id'],

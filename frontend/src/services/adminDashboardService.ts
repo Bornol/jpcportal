@@ -103,6 +103,9 @@ export interface PerformanceOverviewData {
   }>
   report_status: {
     total: number
+    /** Timing attribute, intentionally outside the mutually exclusive donut. */
+    late: number
+    late_percent: number
     items: ChartSlice[]
   }
   generated_at: string
@@ -117,13 +120,16 @@ export const getAdminPerformanceOverview = (params: Record<string, unknown> = {}
 
 export interface KpiTargetItem {
   id: number
+  annual_plan_id?: number | null
+  academic_year_id?: number | null
+  academic_year_name?: string | null
   employee_id: number
   employee_name: string
   employee_number: string
   department_id: number
   department_name: string
   kpi: string
-  description: string
+  description: string | null
   target: number
   target_unit: string | null
   /** Derived from linked completed tasks; null when no task data exists. */
@@ -145,12 +151,23 @@ export interface KpiSummary {
   in_progress_targets: number
   missed_targets: number
   not_started_targets: number
-  avg_kpi_achievement: number
+  /** null when no target has valid linked-task achievement data. */
+  avg_kpi_achievement: number | null
+}
+
+export interface DepartmentHeadOption {
+  id: number
+  employee_id: number
+  name: string
+  employee_number: string
+  department_id: number
+  department_name: string | null
 }
 
 export interface KpiOptions {
   departments: DepartmentOption[]
   academic_years: Array<{ id: number; name: string; status: string }>
+  department_heads: DepartmentHeadOption[]
   statuses: OptionItem[]
 }
 
@@ -160,8 +177,30 @@ export interface KpiTargetsData extends PagedData<KpiTargetItem> {
   options: KpiOptions
 }
 
+/** Form payload for the Admin institutional KPI target create/edit modal. */
+export interface KpiTargetPayload {
+  title: string
+  description?: string | null
+  department_id: number | string
+  academic_year_id: number | string
+  target_value: number | string
+  target_unit: string
+  start_date: string
+  end_date: string
+  department_head_id: number | string
+}
+
 export const getAdminKpiTargets = (params: Record<string, unknown> = {}) =>
   apiRequest<KpiTargetsData>(`${BASE}/kpi-targets${toQueryString(params)}`)
+
+export const getAdminKpiTarget = (id: number | string) =>
+  apiRequest<KpiTargetItem>(`${BASE}/kpi-targets/${id}`)
+
+export const createAdminKpiTarget = (payload: KpiTargetPayload) =>
+  apiRequest<KpiTargetItem>(`${BASE}/kpi-targets`, { method: 'POST', body: payload })
+
+export const updateAdminKpiTarget = (id: number | string, payload: KpiTargetPayload) =>
+  apiRequest<KpiTargetItem>(`${BASE}/kpi-targets/${id}`, { method: 'PUT', body: payload })
 
 /* ------------------------------------------------------------------ */
 /* Section 3b - Target adjustment review queue                         */

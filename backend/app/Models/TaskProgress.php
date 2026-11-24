@@ -26,6 +26,10 @@ class TaskProgress extends Model
         'status',
         'comment',
         'updated_by',
+        'task_progress_assessment_id',
+        'related_report_id',
+        'assessment_source',
+        'details',
     ];
 
     /**
@@ -38,6 +42,7 @@ class TaskProgress extends Model
         return [
             'previous_percentage' => 'decimal:2',
             'new_percentage' => 'decimal:2',
+            'details' => 'array',
         ];
     }
 
@@ -71,5 +76,21 @@ class TaskProgress extends Model
     public function updatedBy(): BelongsTo
     {
         return $this->belongsTo(User::class, 'updated_by');
+    }
+
+    /**
+     * The AI assessment that produced this progress entry, if any.
+     */
+    public function assessment(): BelongsTo
+    {
+        return $this->belongsTo(TaskProgressAssessment::class, 'task_progress_assessment_id');
+    }
+
+    /**
+     * The employee report that supplied the evidence, if any.
+     */
+    public function relatedReport(): BelongsTo
+    {
+        return $this->belongsTo(Report::class, 'related_report_id');
     }
 }

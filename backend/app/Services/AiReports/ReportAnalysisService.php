@@ -3,6 +3,7 @@
 namespace App\Services\AiReports;
 
 use App\Enums\ReportStatus;
+use App\Jobs\ProcessReportDocumentJob;
 use App\Models\AiAnalysis;
 use App\Models\AiFinding;
 use App\Models\AiSummary;
@@ -48,31 +49,74 @@ final class ReportAnalysisService
     public function analyze(Report $report): Report
     {
         $extraction = $this->extractor->extract($report);
-        $version = $report->versions()->latest('id')->firstOrFail();
+        $version = $report->versions()->latest('id')->first();
 
         $hash = hash('sha256', (string) $extraction['text']);
 
         $executed = false;
-        $summaryAnalysis = null;
-        $validationAnalysis = null;
+        $errors = [];
 
-        $executed = $this->analyzeSummary($report, $version, $extraction, $hash) || $executed;
-        $executed = $this->analyzeValidation($report, $version, $extraction, $hash) || $executed;
-
-        if ($executed) {
-            $this->runSimilarity($report);
+        try {
+            $executed = $this->analyzeSummary($report, $version, $extraction, $hash) || $executed;
+        } catch (\Throwable $e) {
+            $errors[] = 'summary: '.$e->getMessage();
         }
 
-        // Synthesize structured AI findings
-        $latestAnalysis = $report->aiAnalyses()->latest('id')->first();
-        $this->findingsEngine->generateFindings($report, $version, $latestAnalysis);
+        try {
+            $executed = $this->analyzeValidation($report, $version, $extraction, $hash) || $executed;
+        } catch (\Throwable $e) {
+            $errors[] = 'validation: '.$e->getMessage();
+        }
 
-        $report->forceFill(['status' => ReportStatus::ReadyForReview->value])->save();
+        // Similarity is cheap and advisory; always refresh it so results stay
+        // current even when the AI summary/validation payload is reused.
+        $this->runSimilarity($report);
+
+        // Structured findings are version-scoped; only synthesize them when a
+        // report version exists (legacy reports may have none).
+        if ($version !== null) {
+            $latestAnalysis = $report->aiAnalyses()->latest('id')->first();
+            $this->findingsEngine->generateFindings($report, $version, $latestAnalysis);
+        }
+
+        if ($errors !== [] && ! $executed) {
+            $report->forceFill(['status' => ReportStatus::Processing->value])->save();
+
+            throw new \RuntimeException('AI analysis failed: '.implode(' | ', $errors));
+        }
+
+        // AI output is advisory. Move the report to human review only when it
+        // was still inside the processing pipeline; never approve or reject.
+        if (in_array($report->status, [
+            ReportStatus::Submitted->value,
+            ReportStatus::Resubmitted->value,
+            ReportStatus::Processing->value,
+        ], true)) {
+            $report->forceFill(['status' => ReportStatus::UnderReview->value])->save();
+        }
 
         return $report->fresh();
     }
 
-    private function analyzeSummary(Report $report, ReportVersion $version, array $extraction, string $hash): bool
+    /**
+     * Queue the full pipeline without blocking the request. The job performs
+     * the same analysis as the synchronous endpoint.
+     */
+    public function queue(Report $report, string $reason = 'manual'): array
+    {
+        $report->forceFill(['status' => ReportStatus::Processing->value])->save();
+
+        // With the synchronous driver a dispatch would execute the full AI
+        // pipeline inside this request. Leave the report queued in that case;
+        // the explicit /analyze endpoint runs it synchronously instead.
+        if (config('queue.default') !== 'sync') {
+            ProcessReportDocumentJob::dispatch($report, $reason);
+        }
+
+        return $this->status($report->fresh());
+    }
+
+    private function analyzeSummary(Report $report, ?ReportVersion $version, array $extraction, string $hash): bool
     {
         $analysis = $this->newAnalysis($report, $version, 'summarization', $hash);
 
@@ -118,7 +162,7 @@ final class ReportAnalysisService
         }
     }
 
-    private function analyzeValidation(Report $report, ReportVersion $version, array $extraction, string $hash): bool
+    private function analyzeValidation(Report $report, ?ReportVersion $version, array $extraction, string $hash): bool
     {
         $analysis = $this->newAnalysis($report, $version, 'validation', $hash);
 
@@ -147,17 +191,17 @@ final class ReportAnalysisService
             $validation->forceFill([
                 'report_id' => $report->id,
                 'ai_analysis_id' => $analysis->id,
-                'task_alignment_score' => $payload['scores']['task_alignment_score'] ?? 0.90,
-                'reference_alignment_score' => $payload['scores']['reference_alignment_score'] ?? 0.85,
-                'reference_anchor_score' => $payload['scores']['reference_anchor_score'] ?? 0.85,
-                'completeness_score' => $payload['scores']['completeness_score'] ?? 0.90,
-                'relevance_score' => $payload['scores']['relevance_score'] ?? 0.90,
-                'evidence_score' => $payload['scores']['evidence_score'] ?? 0.88,
-                'clarity_score' => $payload['scores']['clarity_score'] ?? 0.92,
-                'overall_score' => $payload['scores']['overall_score'] ?? 0.89,
-                'requirement_match' => $payload['requirement_match'] ?? 'met',
-                'confidence_score' => $payload['confidence'] ?? 0.92,
-                'result' => $payload['result'] ?? 'passed',
+                'task_alignment_score' => $payload['scores']['task_alignment_score'],
+                'reference_alignment_score' => $payload['scores']['reference_alignment_score'],
+                'reference_anchor_score' => $payload['scores']['reference_anchor_score'],
+                'completeness_score' => $payload['scores']['completeness_score'],
+                'relevance_score' => $payload['scores']['relevance_score'],
+                'evidence_score' => $payload['scores']['evidence_score'],
+                'clarity_score' => $payload['scores']['clarity_score'],
+                'overall_score' => $payload['scores']['overall_score'],
+                'requirement_match' => $payload['requirement_match'],
+                'confidence_score' => $payload['confidence'],
+                'result' => $payload['result'],
                 'explanation' => $this->withContainmentNote($payload['explanation'] ?? '', $extraction['text']),
             ])->save();
 
@@ -182,12 +226,12 @@ final class ReportAnalysisService
         }
     }
 
-    private function newAnalysis(Report $report, ReportVersion $version, string $type, string $hash): ?AiAnalysis
+    private function newAnalysis(Report $report, ?ReportVersion $version, string $type, string $hash): ?AiAnalysis
     {
         if (config('ai_reports.analysis.reuse_completed', true)) {
             $existing = $report->aiAnalyses()
                 ->where('analysis_type', $type)
-                ->where('report_version_id', $version->id)
+                ->when($version !== null, fn ($q) => $q->where('report_version_id', $version->id), fn ($q) => $q->whereNull('report_version_id'))
                 ->where('status', 'completed')
                 ->where('input_hash', $hash)
                 ->latest('id')
@@ -201,7 +245,7 @@ final class ReportAnalysisService
         $analysis = new AiAnalysis;
         $analysis->forceFill([
             'report_id' => $report->id,
-            'report_version_id' => $version->id,
+            'report_version_id' => $version?->id,
             'analysis_type' => $type,
             'provider' => $this->provider->name(),
             'model' => (string) config('ai_reports.ai.model', 'gemini-1.5-pro'),
@@ -241,14 +285,21 @@ final class ReportAnalysisService
 
     private function runSimilarity(Report $report): void
     {
-        $candidates = $report->task
-            ? $report->task
-                ->reports()
-                ->where('reports.id', '!=', $report->id)
-                ->whereNotIn('reports.status', ['rejected', 'draft', 'ocr_failed', 'ai_analysis_failed', 'failed'])
-                ->limit(15)
-                ->get()
-            : collect();
+        // Eligible comparisons: other submissions for the same task (peer
+        // deliverables) plus the same employee's earlier/subsequent reports.
+        // Never compare against drafts, failed or rejected submissions.
+        $candidates = Report::query()
+            ->where('id', '!=', $report->id)
+            ->where(function ($query) use ($report) {
+                if ($report->task_id !== null) {
+                    $query->where('task_id', $report->task_id);
+                }
+
+                $query->orWhere('employee_id', $report->employee_id);
+            })
+            ->whereNotIn('status', ['rejected', 'draft', 'ocr_failed', 'ai_analysis_failed', 'failed'])
+            ->limit(15)
+            ->get();
 
         foreach ($candidates as $other) {
             $score = $this->similarity->compare($report, $other);
@@ -256,7 +307,12 @@ final class ReportAnalysisService
 
             $report->aiSimilarityResults()->updateOrCreate(
                 ['compared_report_id' => $other->id],
-                ['similarity_score' => $score, 'status' => $status, 'explanation' => $this->similarityExplanation($score, $other)],
+                [
+                    'similarity_score' => $score,
+                    'status' => $status,
+                    'explanation' => $this->similarityExplanation($score, $other),
+                    'matched_passages' => $this->similarity->matchingPassages($report, $other),
+                ],
             );
         }
     }
@@ -369,7 +425,7 @@ final class ReportAnalysisService
             'recommendations' => $summary->recommendations ?? [],
             'action_items' => $summary->action_items ?? [],
             'advisory_label' => 'AI-Generated Summary',
-            'disclaimer' => 'AI-generated summary. Verify against the original report before making official decisions.',
+            'disclaimer' => "AI-generated summary for reference only. This summary is based on the employee's submitted report and may not contain all details. Review the original report and supporting documents before making any official decisions.",
         ] : null;
     }
 
@@ -379,8 +435,8 @@ final class ReportAnalysisService
 
         return $validation ? [
             'overall_score' => $validation->overall_score,
-            'confidence_score' => $validation->confidence_score ?? 0.92,
-            'requirement_match' => $validation->requirement_match ?? 'met',
+            'confidence_score' => $validation->confidence_score,
+            'requirement_match' => $validation->requirement_match,
             'task_alignment_score' => $validation->task_alignment_score,
             'reference_anchor_score' => $validation->reference_anchor_score,
             'evidence_score' => $validation->evidence_score,
@@ -446,6 +502,7 @@ final class ReportAnalysisService
                 'similarity_score' => round($r->similarity_score * 100, 1),
                 'status' => $r->status,
                 'explanation' => $r->explanation,
+                'matched_passages' => $r->matched_passages ?? [],
             ]),
         ];
     }

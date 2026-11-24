@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useState } from 'react'
 import {
+  cancelMyTargetRemovalRequest,
   createMyTargetAdjustment,
   createMyTargetBreakdown,
   createMyTargetMilestone,
   createMyTargetNote,
+  createMyTargetRemovalRequest,
   deleteMyTargetBreakdown,
   deleteMyTargetMilestone,
   deleteMyTargetNote,
@@ -23,12 +25,13 @@ import type {
   EmployeeTargetItem,
   EmployeeTargetMilestone,
   EmployeeTargetNote,
+  EmployeeTargetRemovalRequest,
   EmployeeTargetSuggestionsPayload,
   EmployeeTargetsPayload,
 } from '../../services/employeePortalService'
 import { Modal } from '../../components/admin/AdminUi'
 
-type TabKey = 'breakdowns' | 'milestones' | 'adjustments' | 'notes'
+type TabKey = 'breakdowns' | 'milestones' | 'adjustments' | 'removal' | 'notes'
 
 const DERIVED_STATUS_LABEL: Record<EmployeeTargetDerivedStatus, string> = {
   completed: 'Completed',
@@ -48,6 +51,13 @@ const ADJUSTMENT_TONE: Record<string, string> = {
   pending: 'bg-amber-100 text-amber-700',
   approved: 'bg-green-100 text-green-700',
   rejected: 'bg-red-100 text-red-700',
+}
+
+const REMOVAL_TONE: Record<string, string> = {
+  pending: 'bg-amber-100 text-amber-700',
+  approved: 'bg-green-100 text-green-700',
+  rejected: 'bg-red-100 text-red-700',
+  cancelled: 'bg-gray-100 text-gray-600',
 }
 
 const ADJUSTMENT_TYPES: Array<{ value: EmployeeTargetAdjustmentType; label: string }> = [
@@ -248,6 +258,12 @@ export default function EmployeeTargetsPage() {
           onRequestAdjustment={(payloadInput) =>
             run(() => createMyTargetAdjustment(selectedId, payloadInput), 'Adjustment request submitted.')
           }
+          onRequestRemoval={(reason) =>
+            run(() => createMyTargetRemovalRequest(selectedId, reason), 'Removal request submitted for Department Head approval.')
+          }
+          onCancelRemoval={(id) =>
+            run(() => cancelMyTargetRemovalRequest(id), 'Removal request cancelled.')
+          }
           onAddNote={(body) => run(() => createMyTargetNote(selectedId, body), 'Note added.')}
           onUpdateNote={(id, body) => run(() => updateMyTargetNote(selectedId, id, body), 'Note updated.')}
           onDeleteNote={(id) => run(() => deleteMyTargetNote(selectedId, id), 'Note removed.')}
@@ -345,21 +361,45 @@ function TargetCard({
         </span>
       </div>
 
-      {(target.start_date || target.end_date) && (
-        <p className="text-xs text-gray-400 mb-3">
-          {formatDate(target.start_date)} → {formatDate(target.end_date)}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 text-xs text-gray-500 mb-3">
+        <p>
+          <span className="font-medium text-gray-600">Department:</span>{' '}
+          {target.assigned_department ?? '—'}
         </p>
-      )}
+        <p>
+          <span className="font-medium text-gray-600">Assigned to:</span>{' '}
+          {target.assigned_employee ?? '—'}
+          {target.employee_number ? ` (${target.employee_number})` : ''}
+        </p>
+        <p>
+          <span className="font-medium text-gray-600">Period:</span>{' '}
+          {target.target_period ?? `${formatDate(target.start_date)} → ${formatDate(target.end_date)}`}
+        </p>
+        <p>
+          <span className="font-medium text-gray-600">Deadline:</span> {formatDate(target.end_date)}
+        </p>
+      </div>
 
       <div className="flex items-center justify-between text-sm text-gray-500 mb-2">
         <span>
-          {target.target_value === null ? '—' : target.target_value}
+          Target: {target.target_value === null ? '—' : target.target_value}
           {target.target_unit ? ` ${target.target_unit}` : ''}
           {target.breakdowns_count > 0
             ? ` · ${target.breakdowns_completed}/${target.breakdowns_count} sub-targets`
             : ''}
         </span>
-        <span className="font-semibold text-gray-800">{target.progress === null ? '—' : `${target.progress}%`}</span>
+        <span className="font-semibold text-gray-800">
+          {target.progress === null ? 'No data' : `${target.progress}%`}
+        </span>
+      </div>
+      <div className="flex items-center justify-between text-xs text-gray-400 mb-2">
+        <span>
+          Verified progress: <b>{target.actual_value}</b>
+          {target.target_unit && target.target_unit !== 'percent' ? ` ${target.target_unit}` : ' deliverable(s)'}
+        </span>
+        <span>
+          Remaining: <b>{target.remaining_target === null || target.remaining_target === undefined ? '—' : target.remaining_target}</b>
+        </span>
       </div>
       <div className="w-full bg-gray-100 rounded-full h-2.5">
         <div
@@ -388,6 +428,8 @@ function TargetDetailPanel({
   onUpdateMilestone,
   onDeleteMilestone,
   onRequestAdjustment,
+  onRequestRemoval,
+  onCancelRemoval,
   onAddNote,
   onUpdateNote,
   onDeleteNote,
@@ -412,6 +454,8 @@ function TargetDetailPanel({
     proposed_end_date?: string | null
     proposed_description?: string | null
   }) => void
+  onRequestRemoval: (reason: string) => void
+  onCancelRemoval: (id: number) => void
   onAddNote: (body: string) => void
   onUpdateNote: (id: number, body: string) => void
   onDeleteNote: (id: number) => void
@@ -419,6 +463,7 @@ function TargetDetailPanel({
   const [breakdownOpen, setBreakdownOpen] = useState(false)
   const [milestoneOpen, setMilestoneOpen] = useState(false)
   const [adjustmentOpen, setAdjustmentOpen] = useState(false)
+  const [removalOpen, setRemovalOpen] = useState(false)
   const [noteBody, setNoteBody] = useState('')
 
   if (loading && detail === null) {
@@ -431,6 +476,7 @@ function TargetDetailPanel({
     { key: 'breakdowns', label: 'Sub-targets', count: detail.breakdowns.length },
     { key: 'milestones', label: 'Milestones', count: detail.milestones.length },
     { key: 'adjustments', label: 'Adjustments', count: detail.adjustments.length },
+    { key: 'removal', label: 'Removal', count: detail.removal_requests.length },
     { key: 'notes', label: 'Notes', count: detail.notes.length },
   ]
 
@@ -505,6 +551,14 @@ function TargetDetailPanel({
             onOpen={() => setAdjustmentOpen(true)}
           />
         ) : null}
+        {tab === 'removal' ? (
+          <RemovalTab
+            requests={detail.removal_requests}
+            busy={busy}
+            onOpen={() => setRemovalOpen(true)}
+            onCancel={onCancelRemoval}
+          />
+        ) : null}
         {tab === 'notes' ? (
           <NotesTab
             notes={detail.notes}
@@ -548,6 +602,15 @@ function TargetDetailPanel({
         onSubmit={(payload) => {
           onRequestAdjustment(payload)
           setAdjustmentOpen(false)
+        }}
+      />
+      <RemovalModal
+        open={removalOpen}
+        busy={busy}
+        onClose={() => setRemovalOpen(false)}
+        onSubmit={(reason) => {
+          onRequestRemoval(reason)
+          setRemovalOpen(false)
         }}
       />
     </section>
@@ -795,6 +858,181 @@ function MilestonesTab({
         </ol>
       )}
     </div>
+  )
+}
+
+function RemovalTab({
+  requests,
+  busy,
+  onOpen,
+  onCancel,
+}: {
+  requests: EmployeeTargetRemovalRequest[]
+  busy: boolean
+  onOpen: () => void
+  onCancel: (id: number) => void
+}) {
+  const pending = requests.some((request) => request.status === 'pending')
+
+  return (
+    <div className="space-y-3">
+      <div className="flex items-start justify-between gap-3">
+        <p className="text-sm text-gray-500">
+          Assigned targets cannot be deleted directly. Submit a removal request and your Department Head will review it —
+          the target stays active until a decision is made.
+        </p>
+        <button
+          type="button"
+          onClick={onOpen}
+          disabled={busy || pending}
+          className="shrink-0 px-3 py-1.5 rounded-lg bg-red-600 text-white text-xs font-bold hover:bg-red-700 disabled:opacity-50"
+        >
+          + Request removal
+        </button>
+      </div>
+
+      {pending ? (
+        <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+          A removal request is awaiting Department Head approval. Cancel it first if you need to change the reason.
+        </p>
+      ) : null}
+
+      {requests.length === 0 ? (
+        <p className="text-sm text-gray-400 py-6 text-center">No removal requests yet.</p>
+      ) : (
+        <ul className="space-y-2">
+          {requests.map((request) => (
+            <li key={request.id} className="border border-gray-200 rounded-xl p-4 space-y-2">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-gray-900">Removal request #{request.id}</p>
+                  <p className="text-[11px] text-gray-400">Submitted {formatDate(request.created_at)}</p>
+                </div>
+                <span
+                  className={`shrink-0 px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+                    REMOVAL_TONE[request.status] ?? 'bg-gray-100 text-gray-600'
+                  }`}
+                >
+                  {request.status_label}
+                </span>
+              </div>
+
+              <p className="text-sm text-gray-700 whitespace-pre-wrap">{request.removal_reason}</p>
+
+              {request.reviewed_at ? (
+                <div className="text-xs text-gray-500 bg-gray-50 border border-gray-100 rounded-lg px-3 py-2 space-y-1">
+                  <p>
+                    <span className="font-semibold text-gray-700">Decision:</span> {request.status_label}
+                    {request.reviewed_by ? ` by ${request.reviewed_by}` : ''} on {formatDate(request.reviewed_at)}
+                  </p>
+                  {request.review_remarks ? (
+                    <p>
+                      <span className="font-semibold text-gray-700">Remarks:</span> {request.review_remarks}
+                    </p>
+                  ) : null}
+                </div>
+              ) : null}
+
+              {request.cancelled_at ? (
+                <p className="text-xs text-gray-500">Cancelled {formatDate(request.cancelled_at)}</p>
+              ) : null}
+
+              {request.can_cancel ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (window.confirm('Cancel this pending removal request?')) onCancel(request.id)
+                  }}
+                  disabled={busy}
+                  className="px-3 py-1.5 rounded-lg border border-gray-300 text-xs font-bold text-gray-600 hover:bg-gray-50 disabled:opacity-50"
+                >
+                  Cancel request
+                </button>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+}
+
+function RemovalModal({
+  open,
+  busy,
+  onClose,
+  onSubmit,
+}: {
+  open: boolean
+  busy: boolean
+  onClose: () => void
+  onSubmit: (reason: string) => void
+}) {
+  const [reason, setReason] = useState('')
+  const [error, setError] = useState<string | null>(null)
+
+  const reset = () => {
+    setReason('')
+    setError(null)
+  }
+
+  return (
+    <Modal
+      open={open}
+      title="Request KPI target removal"
+      onClose={() => {
+        reset()
+        onClose()
+      }}
+      footer={
+        <>
+          <button
+            type="button"
+            onClick={() => {
+              reset()
+              onClose()
+            }}
+            className="px-4 py-2 rounded-lg border border-gray-300 text-sm font-bold text-gray-600"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => {
+              if (reason.trim().length < 10) {
+                setError('Please explain why this target should be removed (at least 10 characters).')
+                return
+              }
+              onSubmit(reason.trim())
+              reset()
+            }}
+            className="px-4 py-2 rounded-lg bg-red-600 text-white text-sm font-bold hover:bg-red-700 disabled:opacity-50"
+          >
+            Submit request
+          </button>
+        </>
+      }
+    >
+      <div className="space-y-3">
+        {error ? <p className="text-sm text-red-600">{error}</p> : null}
+        <p className="text-sm text-gray-500">
+          Your Department Head will review this request. The target is not removed unless the request is approved, and all
+          past progress and submissions are kept for history.
+        </p>
+        <label className="block">
+          <span className="text-[11px] font-bold uppercase tracking-wider text-gray-500">Removal reason *</span>
+          <textarea
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+            rows={4}
+            maxLength={2000}
+            placeholder="Explain why this KPI target should be removed…"
+            className="mt-1 w-full rounded-xl border border-gray-200 px-3 py-2 text-sm focus:border-red-400 focus:outline-none focus:ring-2 focus:ring-red-100"
+          />
+        </label>
+      </div>
+    </Modal>
   )
 }
 

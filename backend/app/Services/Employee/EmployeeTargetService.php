@@ -8,8 +8,10 @@ use App\Models\EmployeeTargetAdjustmentRequest;
 use App\Models\EmployeeTargetBreakdown;
 use App\Models\EmployeeTargetMilestone;
 use App\Models\EmployeeTargetNote;
+use App\Models\Task;
 use App\Models\User;
 use App\Services\Audit\ActivityLogger;
+use App\Services\Targets\EmployeeTargetRemovalService;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
@@ -63,7 +65,10 @@ class EmployeeTargetService
     /** Advisory disclaimer attached to every suggestion payload. */
     private const SUGGESTION_DISCLAIMER = 'These suggestions are advisory and generated only from your assigned targets and their recorded progress. They do not change targets, approve adjustments, or make final decisions.';
 
-    public function __construct(private readonly ActivityLogger $activityLogger) {}
+    public function __construct(
+        private readonly ActivityLogger $activityLogger,
+        private readonly EmployeeTargetRemovalService $removalService,
+    ) {}
 
     // ─────────────────────────────────────────────────────────────────────────
     // Listing / detail
@@ -89,7 +94,13 @@ class EmployeeTargetService
     {
         $targets = EmployeeTarget::query()
             ->where('employee_id', $employee->id)
-            ->with(['breakdowns', 'milestones', 'tasks:id,employee_target_id,status'])
+            ->with([
+                'breakdowns',
+                'milestones',
+                'employee.department:id,name',
+                'departmentTarget:id,target_name,unit,end_date',
+                'tasks:id,employee_target_id,department_target_id,status',
+            ])
             ->withCount([
                 'notes',
                 'adjustmentRequests as pending_adjustments_count' => fn (Builder $query) => $query->where('status', EmployeeTargetAdjustmentRequest::STATUS_PENDING),
@@ -127,7 +138,10 @@ class EmployeeTargetService
         // milestone checkpoints are reconciled on read.
         $this->syncMilestones($target);
 
-        return $this->presentDetail($target);
+        $detail = $this->presentDetail($target);
+        $detail['removal_requests'] = $this->removalService->forTarget($user, $target->id);
+
+        return $detail;
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -141,13 +155,44 @@ class EmployeeTargetService
      */
     public function progress(EmployeeTarget $target): array
     {
-        $target->loadMissing(['breakdowns', 'tasks']);
+        $target->loadMissing(['breakdowns', 'tasks.assignments']);
 
         $breakdowns = $target->breakdowns;
-        $tasks = $target->tasks;
+
+        // Directly linked tasks plus the department KPI's deliverables that were
+        // assigned to this employee. Matching on the assignment keeps one
+        // employee from inheriting a colleague's completed deliverable.
+        $directTasks = $target->tasks;
+
+        $departmentTasks = collect();
+
+        if ($target->department_target_id !== null) {
+            $departmentTasks = Task::query()
+                ->where('department_target_id', $target->department_target_id)
+                ->where('status', '!=', 'cancelled')
+                ->with(['assignments' => fn ($query) => $query->where('employee_id', $target->employee_id)])
+                ->get();
+        }
+
+        $tasks = $directTasks
+            ->concat($departmentTasks)
+            ->unique('id')
+            ->filter(function (Task $task) use ($target): bool {
+                if ((int) $task->employee_target_id === (int) $target->id) {
+                    return true;
+                }
+
+                return $task->assignments
+                    ->where('employee_id', $target->employee_id)
+                    ->where('status', '!=', 'cancelled')
+                    ->isNotEmpty();
+            })
+            ->values();
 
         $tasksTotal = $tasks->count();
-        $tasksCompleted = $tasks->where('status', self::TASK_COMPLETED)->count();
+        $tasksCompleted = $tasks
+            ->filter(fn (Task $task) => $this->taskVerifiedFor($task, (int) $target->employee_id))
+            ->count();
 
         if ($breakdowns->isNotEmpty()) {
             // Weight by target_value when it is set, otherwise weight equally.
@@ -175,6 +220,25 @@ class EmployeeTargetService
             'linked_tasks_total' => $tasksTotal,
             'linked_tasks_completed' => $tasksCompleted,
         ];
+    }
+
+    /**
+     * Verified means the employee's own assignment was approved/completed. A
+     * pending submission or an in-progress update never counts as completion.
+     */
+    private function taskVerifiedFor(Task $task, int $employeeId): bool
+    {
+        $mine = $task->assignments
+            ->where('employee_id', $employeeId)
+            ->where('status', '!=', 'cancelled');
+
+        if ($mine->isNotEmpty()) {
+            return $mine->every(fn ($assignment) => $assignment->status === self::TASK_COMPLETED);
+        }
+
+        // Direct employee-target tasks predate the assignment workflow. Their
+        // aggregate status is the authoritative record in that case.
+        return $task->status === self::TASK_COMPLETED;
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -988,23 +1052,41 @@ class EmployeeTargetService
         $evidence = $this->progress($target);
         $pct = $evidence['progress'];
 
+        $targetValue = $target->target_value === null ? null : (float) $target->target_value;
+        $actual = $evidence['source'] === 'breakdowns'
+            ? $evidence['breakdowns_completed']
+            : $evidence['linked_tasks_completed'];
+
+        $remaining = $targetValue !== null
+            ? max(0, round($targetValue - $actual, 2))
+            : null;
+
+        $target->loadMissing(['employee.department:id,name', 'departmentTarget:id,target_name']);
+
         return [
             'id' => $target->id,
             'title' => $target->title,
             'description' => $target->description,
+            'department_target_id' => $target->department_target_id,
+            'department_target_name' => $target->departmentTarget?->target_name,
+            'assigned_employee' => $target->employee?->full_name
+                ?? trim(($target->employee?->first_name ?? '').' '.($target->employee?->last_name ?? '')),
+            'employee_number' => $target->employee?->employee_number,
+            'assigned_department' => $target->employee?->department?->name,
             // Legacy-compatible fields consumed by the dashboard widget.
             'metric' => $target->target_unit,
-            'target_value' => $target->target_value === null ? null : (float) $target->target_value,
-            'actual_value' => $evidence['source'] === 'breakdowns'
-                ? $evidence['breakdowns_completed']
-                : $evidence['linked_tasks_completed'],
+            'target_value' => $targetValue,
+            'actual_value' => $actual,
             'target_unit' => $target->target_unit,
             'progress' => $pct,
+            'completion_percentage' => $pct,
+            'remaining_target' => $remaining,
             'status' => $pct !== null && $pct >= 100 ? 'achieved' : 'in_progress',
             'derived_status' => $this->derivedStatus($target, $pct),
             'progress_source' => $evidence['source'],
             'start_date' => $target->start_date?->toDateString(),
             'end_date' => $target->end_date?->toDateString(),
+            'target_period' => $this->targetPeriod($target),
             'breakdowns_count' => $evidence['breakdowns_total'],
             'breakdowns_completed' => $evidence['breakdowns_completed'],
             'milestones_count' => $target->milestones->count(),
@@ -1014,6 +1096,18 @@ class EmployeeTargetService
             'notes_count' => (int) ($target->notes_count ?? $target->notes->count()),
             'pending_adjustments' => (int) ($target->pending_adjustments_count ?? 0),
         ];
+    }
+
+    private function targetPeriod(EmployeeTarget $target): string
+    {
+        if ($target->start_date === null && $target->end_date === null) {
+            return 'No period set';
+        }
+
+        $start = $target->start_date?->format('M j, Y') ?? '—';
+        $end = $target->end_date?->format('M j, Y') ?? '—';
+
+        return $start.' – '.$end;
     }
 
     private function derivedStatus(EmployeeTarget $target, ?float $pct): string

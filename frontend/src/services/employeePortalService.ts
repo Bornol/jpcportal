@@ -154,6 +154,11 @@ export interface EmployeeTargetItem {
   id: number
   title: string | null
   description: string | null
+  department_target_id?: number | null
+  department_target_name?: string | null
+  assigned_employee?: string | null
+  employee_number?: string | null
+  assigned_department?: string | null
   /** Legacy alias of `target_unit`, kept for the dashboard widget. */
   metric: string | null
   target_value: number | null
@@ -161,6 +166,9 @@ export interface EmployeeTargetItem {
   actual_value: number
   target_unit: string | null
   progress: number | null
+  completion_percentage?: number | null
+  remaining_target?: number | null
+  target_period?: string
   status: 'achieved' | 'in_progress'
   /** Richer status derived from progress and the deadline. */
   derived_status: EmployeeTargetDerivedStatus
@@ -248,6 +256,35 @@ export interface EmployeeTargetDetail {
   milestones: EmployeeTargetMilestone[]
   notes: EmployeeTargetNote[]
   adjustments: EmployeeTargetAdjustment[]
+  removal_requests: EmployeeTargetRemovalRequest[]
+}
+
+export type EmployeeTargetRemovalStatus = 'pending' | 'approved' | 'rejected' | 'cancelled'
+
+export interface EmployeeTargetRemovalRequest {
+  id: number
+  target_id: number
+  target_title: string | null
+  target_description: string | null
+  target_value: number | null
+  target_unit: string | null
+  target_archived: boolean
+  employee_id: number
+  employee_name: string | null
+  employee_number: string | null
+  department_id: number
+  department: string | null
+  requested_by: string | null
+  removal_reason: string
+  status: EmployeeTargetRemovalStatus
+  status_label: string
+  reviewed_by: string | null
+  review_remarks: string | null
+  reviewed_at: string | null
+  cancelled_at: string | null
+  created_at: string | null
+  can_cancel: boolean
+  can_review: boolean
 }
 
 export interface EmployeeTargetSuggestion {
@@ -650,6 +687,8 @@ export interface ReportSummaryResult {
   summary?: EmployeeReportAiSummary | null
   regenerated?: boolean
   message?: string | null
+  /** Safe provider error detail for support/debugging. */
+  details?: string | null
 }
 
 export const getEmployeeDashboard = (p: { year?: number; month?: number } = {}) =>
@@ -825,6 +864,22 @@ export const createMyTargetAdjustment = (
   apiRequest<EmployeeTargetAdjustment>(`${BASE}/targets/${targetId}/adjustments`, {
     method: 'POST',
     body: payload,
+  })
+
+/* ----------------------- Target removal requests ---------------------- */
+
+export const getMyTargetRemovalRequests = (targetId: number | string) =>
+  apiRequest<EmployeeTargetRemovalRequest[]>(`${BASE}/targets/${targetId}/removal-requests`)
+
+export const createMyTargetRemovalRequest = (targetId: number | string, removalReason: string) =>
+  apiRequest<EmployeeTargetRemovalRequest>(`${BASE}/targets/${targetId}/removal-requests`, {
+    method: 'POST',
+    body: { removal_reason: removalReason },
+  })
+
+export const cancelMyTargetRemovalRequest = (removalRequestId: number | string) =>
+  apiRequest<EmployeeTargetRemovalRequest>(`${BASE}/removal-requests/${removalRequestId}/cancel`, {
+    method: 'POST',
   })
 
 /* --------------------- Target achievement notes ------------------------- */

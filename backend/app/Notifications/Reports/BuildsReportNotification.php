@@ -16,7 +16,7 @@ trait BuildsReportNotification
 
     private function employeeName(Report $report): string
     {
-        return $report->employee?->full_name ?? "Employee #{$report->employee_id}";
+        return $report->employee?->full_name ?: 'Unknown Employee';
     }
 
     private function selfServiced($recipient): bool

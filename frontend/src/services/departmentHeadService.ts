@@ -1,4 +1,5 @@
 import { apiRequest, toQueryString } from './api'
+import type { KpiSummary, KpiTargetItem } from './adminDashboardService'
 
 const BASE = '/department-head'
 
@@ -156,6 +157,7 @@ export interface DepartmentTask {
     employee_number?: string
     progress: number
     status: string
+    latest_review_decision?: string | null
     submitted_at: string | null
   }>
   created_at: string | null
@@ -182,6 +184,7 @@ export interface DepartmentTaskDetail {
     position: string
     progress: number
     status: string
+    latest_review_decision?: string | null
     due_date: string | null
     submitted_at: string | null
     notes: string | null
@@ -277,18 +280,92 @@ export interface DepartmentReportDetail {
   }>
 }
 
+export interface DepartmentTargetDeliverableAssignee {
+  assignment_id: number
+  employee_id: number
+  name: string
+  status: string
+  progress: number
+}
+
+export interface DepartmentTargetDeliverable {
+  task_id: number
+  task_code: string | null
+  title: string
+  status: string
+  is_verified: boolean
+  verification_state: 'verified' | 'pending'
+  due_date: string | null
+  assignments_total: number
+  assignments_verified: number
+  assignees: DepartmentTargetDeliverableAssignee[]
+}
+
+export interface DepartmentTargetAssignee {
+  employee_target_id: number
+  employee_id: number
+  name: string
+  employee_number: string | null
+  status: string
+}
+
 export interface DepartmentTarget {
   id: number
+  department_id: number
+  department_plan_id: number | null
+  department_plan_title: string | null
   name: string
   description: string | null
-  academic_year: string
+  target_unit: string | null
+  academic_year: string | null
   target: number
+  configured_target: number | null
   completed: number
   remaining: number
+  deliverables_total: number
+  deliverables_verified: number
+  deliverables_pending: number
+  measured_value: number | null
   progress_percent: number
+  has_evidence: boolean
+  is_achieved: boolean
   is_at_risk: boolean
   status: string
-  deadline: string
+  stored_status: string
+  start_date: string | null
+  end_date: string | null
+  deadline: string | null
+  employee_targets_count: number
+  assignees: DepartmentTargetAssignee[]
+  deliverables: DepartmentTargetDeliverable[]
+}
+
+export interface DepartmentTargetOptions {
+  department: { id: number; name: string }
+  plans: Array<{ id: number; title: string; status: string; academic_year: string | null }>
+  employees: Array<{ id: number; name: string; employee_number: string | null; position: string | null }>
+  tasks: Array<{
+    id: number
+    title: string
+    task_code: string | null
+    status: string
+    department_target_id: number | null
+    assignments_count: number
+  }>
+  units: Array<{ value: string; label: string }>
+  statuses: Array<{ value: string; label: string }>
+}
+
+export interface DepartmentTargetInput {
+  department_id?: number
+  department_plan_id?: number | null
+  target_name: string
+  target_description?: string | null
+  target_value?: number | null
+  unit?: string | null
+  start_date?: string | null
+  end_date?: string | null
+  status?: string
 }
 
 export interface DepartmentPerformanceData {
@@ -442,6 +519,7 @@ export const createDepartmentTask = (payload: {
   instructions?: string
   target_value?: number
   target_unit?: string
+  department_target_id?: number | null
   assigned_employee_ids?: number[]
   department_id?: number
 }) => apiRequest<{ id: number; title: string; status: string }>(`${BASE}/tasks`, {
@@ -486,6 +564,62 @@ export const reviewDepartmentReport = (reportId: number | string, payload: {
 
 export const getDepartmentTargets = (params: Record<string, unknown> = {}) =>
   apiRequest<DepartmentTarget[]>(`${BASE}/targets${toQueryString(params)}`)
+
+/* ---------------- Admin KPI Target Register (read-only) ---------------- */
+
+/**
+ * The rows are the same `employee_targets` records the Admin KPI Target
+ * Register reads, filtered server-side to the head's own department.
+ */
+export interface DepartmentKpiTargetsData {
+  department: { id: number; name: string }
+  summary: KpiSummary
+  items: KpiTargetItem[]
+  meta: {
+    current_page: number
+    last_page: number
+    per_page: number
+    total: number
+    from: number | null
+    to: number | null
+  }
+}
+
+export const getDepartmentKpiTargets = (params: Record<string, unknown> = {}) =>
+  apiRequest<DepartmentKpiTargetsData>(`${BASE}/kpi-targets${toQueryString(params)}`)
+
+export const getDepartmentKpiTarget = (targetId: number | string) =>
+  apiRequest<KpiTargetItem>(`${BASE}/kpi-targets/${targetId}`)
+
+export const getDepartmentTargetOptions = (params: Record<string, unknown> = {}) =>
+  apiRequest<DepartmentTargetOptions>(`${BASE}/targets/options${toQueryString(params)}`)
+
+export const getDepartmentTarget = (targetId: number | string) =>
+  apiRequest<DepartmentTarget>(`${BASE}/targets/${targetId}`)
+
+export const createDepartmentTarget = (payload: DepartmentTargetInput) =>
+  apiRequest<DepartmentTarget>(`${BASE}/targets`, { method: 'POST', body: payload })
+
+export const updateDepartmentTarget = (targetId: number | string, payload: Partial<DepartmentTargetInput>) =>
+  apiRequest<DepartmentTarget>(`${BASE}/targets/${targetId}`, { method: 'PATCH', body: payload })
+
+export const deleteDepartmentTarget = (targetId: number | string) =>
+  apiRequest<null>(`${BASE}/targets/${targetId}`, { method: 'DELETE' })
+
+export const assignDepartmentTargetEmployees = (targetId: number | string, employeeIds: number[]) =>
+  apiRequest<{ created: number; reused: number; employee_targets: number[] }>(
+    `${BASE}/targets/${targetId}/assign`,
+    { method: 'POST', body: { employee_ids: employeeIds } },
+  )
+
+export const linkDepartmentTargetTask = (targetId: number | string, taskId: number) =>
+  apiRequest<DepartmentTarget>(`${BASE}/targets/${targetId}/tasks`, {
+    method: 'POST',
+    body: { task_id: taskId },
+  })
+
+export const unlinkDepartmentTargetTask = (targetId: number | string, taskId: number) =>
+  apiRequest<DepartmentTarget>(`${BASE}/targets/${targetId}/tasks/${taskId}`, { method: 'DELETE' })
 
 export const getDepartmentPerformance = (params: Record<string, unknown> = {}) =>
   apiRequest<DepartmentPerformanceData>(`${BASE}/performance${toQueryString(params)}`)

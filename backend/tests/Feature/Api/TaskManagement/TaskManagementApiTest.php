@@ -100,6 +100,36 @@ class TaskManagementApiTest extends TestCase
             ->assertJsonPath('success', true);
     }
 
+    public function test_task_detail_returns_full_employee_names_for_assignments(): void
+    {
+        $this->login($this->adminUser());
+        $task = Task::factory()->create();
+
+        $ana = Employee::factory()->create([
+            'first_name' => 'Ana',
+            'middle_name' => 'Reyes',
+            'last_name' => 'Dela Cruz',
+            'suffix' => 'Jr.',
+        ]);
+        $ben = Employee::factory()->create([
+            'first_name' => 'Ben',
+            'middle_name' => null,
+            'last_name' => 'Santos',
+            'suffix' => null,
+        ]);
+
+        TaskAssignment::factory()->create(['task_id' => $task->id, 'employee_id' => $ana->id]);
+        TaskAssignment::factory()->create(['task_id' => $task->id, 'employee_id' => $ben->id]);
+
+        $response = $this->getJson("/api/v1/tasks/{$task->id}")->assertOk();
+        $names = collect($response->json('data.assignments'))->pluck('employee.name')->all();
+
+        $this->assertContains('Ana Reyes Dela Cruz Jr.', $names);
+        $this->assertContains('Ben Santos', $names);
+        $this->assertNotContains("Employee #{$ana->id}", $names);
+        $this->assertNotContains("Employee #{$ben->id}", $names);
+    }
+
     public function test_admin_can_update_task(): void
     {
         $this->login($this->adminUser());
@@ -222,18 +252,22 @@ class TaskManagementApiTest extends TestCase
 
     // ── PROGRESS ───────────────────────────────────────────────
 
-    public function test_employee_can_update_progress(): void
+    public function test_employee_cannot_manually_update_progress(): void
     {
         $user = $this->employeeUser();
         $this->login($user);
-        $assignment = $this->assignmentFor($user, ['status' => 'in_progress']);
+        $assignment = $this->assignmentFor($user, ['status' => 'in_progress', 'progress_percentage' => 25]);
+        $before = (float) $assignment->progress_percentage;
 
         $this->postJson("/api/v1/task-assignments/{$assignment->id}/progress", [
-            'percentage' => 50,
-            'comment' => 'Half done',
+            'percentage' => 100,
+            'comment' => 'Trying to fake completion',
         ])
-            ->assertOk()
-            ->assertJsonPath('success', true);
+            ->assertStatus(422)
+            ->assertJsonPath('success', false)
+            ->assertJsonPath('errors.percentage.0', 'Manual progress updates are disabled.');
+
+        $this->assertSame($before, (float) $assignment->fresh()->progress_percentage);
     }
 
     public function test_employee_cannot_update_another_employees_progress(): void
@@ -345,6 +379,7 @@ class TaskManagementApiTest extends TestCase
         $user = $this->employeeUser();
         $this->login($user);
         $assignment = $this->assignmentFor($user, ['status' => 'in_progress']);
+        $employee = Employee::query()->where('user_id', $user->id)->firstOrFail();
 
         $this->postJson("/api/v1/task-assignments/{$assignment->id}/submit", [
             'method' => 'written',
@@ -354,6 +389,7 @@ class TaskManagementApiTest extends TestCase
             ->assertOk()
             ->assertJsonPath('success', true)
             ->assertJsonPath('data.status', 'submitted')
+            ->assertJsonPath('data.employee.name', $employee->full_name)
             ->assertJsonPath('data.submissions.0.method', 'written');
     }
 

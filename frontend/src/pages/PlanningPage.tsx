@@ -5,7 +5,6 @@ import {
   ErrorPanel,
   LoadingPanel,
   Panel,
-  SampleDataNotice,
   StatCard,
   StatusBadge,
   Table,
@@ -194,11 +193,6 @@ export default function PlanningPage() {
               </Table>
             )}
           </Panel>
-
-          <SampleDataNotice>
-            <strong>Read-only by design.</strong> This screen never mutates the planning chain — it renders
-            what is stored so leadership can inspect progress without touching plan records.
-          </SampleDataNotice>
         </div>
       )}
     </AdminPage>

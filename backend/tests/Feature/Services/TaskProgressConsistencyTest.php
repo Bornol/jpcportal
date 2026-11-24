@@ -144,7 +144,7 @@ class TaskProgressConsistencyTest extends PlanningTestCase
         $this->assertNull($assignment->completed_at);
     }
 
-    public function test_submission_sets_100_percent_without_approval_timestamp(): void
+    public function test_submission_does_not_force_100_percent_without_evidence(): void
     {
         $task = $this->makeTask(['status' => 'in_progress']);
         $assignment = $this->makeAssignment($task, [
@@ -162,9 +162,15 @@ class TaskProgressConsistencyTest extends PlanningTestCase
         $task->refresh();
 
         $this->assertSame('submitted', $assignment->status);
-        $this->assertSame(100.0, (float) $assignment->progress_percentage);
+        // No inspectable evidence was submitted, so no requirement can be
+        // credited and submission must not assert completion.
+        $this->assertSame(0.0, (float) $assignment->progress_percentage);
         $this->assertNull($assignment->completed_at);
         $this->assertSame('submitted', $task->status);
+        $this->assertDatabaseHas('task_progress_assessments', [
+            'task_assignment_id' => $assignment->id,
+            'trigger' => 'task_submission',
+        ]);
     }
 
     public function test_multiple_assignments_average_progress_and_complete_only_when_all_are_approved(): void
@@ -249,5 +255,40 @@ class TaskProgressConsistencyTest extends PlanningTestCase
         $this->assertSame(100.0, (float) $assignment->progress_percentage);
         $this->assertNotNull($assignment->completed_at);
         $this->assertNotNull($task->completed_at);
+    }
+
+    public function test_repair_command_sets_submitted_assignments_to_100_percent(): void
+    {
+        $task = $this->makeTask(['status' => 'in_progress']);
+        $assignment = $this->makeAssignment($task, [
+            'status' => 'submitted',
+            'progress_percentage' => 10,
+            'completed_at' => now(),
+        ]);
+
+        $this->artisan('tasks:repair-progress', ['--apply' => true])
+            ->assertSuccessful();
+
+        $assignment->refresh();
+        $task->refresh();
+
+        $this->assertSame(100.0, (float) $assignment->progress_percentage);
+        $this->assertNull($assignment->completed_at);
+        $this->assertSame('submitted', $task->status);
+    }
+
+    public function test_repair_command_reconciles_stale_task_status_from_assignments(): void
+    {
+        $task = $this->makeTask(['status' => 'rejected']);
+        $this->makeAssignment($task, [
+            'status' => 'rejected',
+            'progress_percentage' => 100,
+            'completed_at' => null,
+        ]);
+
+        $this->artisan('tasks:repair-progress', ['--apply' => true])
+            ->assertSuccessful();
+
+        $this->assertSame('in_progress', $task->fresh()->status);
     }
 }

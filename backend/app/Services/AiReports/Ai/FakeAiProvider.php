@@ -48,9 +48,11 @@ final class FakeAiProvider implements AiProvider
         $text = $text !== null ? trim($text) : 'No extractable content was provided.';
         $task = $task !== null ? trim($task) : '';
 
-        $payload = $type === 'summarization'
-            ? $this->summarize($text, $task)
-            : $this->validate($text, $task, $user);
+        $payload = match ($type) {
+            'summarization' => $this->summarize($text, $task),
+            'requirement_assessment' => $this->assessRequirements($text, $user),
+            default => $this->validate($text, $task, $user),
+        };
 
         return new AiCompletion(
             text: json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
@@ -84,6 +86,138 @@ final class FakeAiProvider implements AiProvider
             'action_items' => $actionItems !== [] ? array_slice($actionItems, 0, 5) : array_slice($raw, -1, 1),
             'reference_detected' => $references !== [],
         ];
+    }
+
+    /**
+     * Deterministic evidence-overlap assessment for the requirements engine.
+     *
+     * It never treats a mention as completion: a requirement only reaches
+     * `completed` when a meaningful share of its own terms appear in the
+     * submitted evidence and at least one concrete evidence sentence exists.
+     *
+     * @return array<string, mixed>
+     */
+    private function assessRequirements(string $evidence, string $user): array
+    {
+        $raw = $this->extractBetween($user, AiReportPromptBuilder::REQUIREMENTS_START, AiReportPromptBuilder::REQUIREMENTS_END);
+        $requirements = $raw !== null ? json_decode(trim($raw), true) : null;
+        $requirements = is_array($requirements) ? $requirements : [];
+
+        $sentences = $this->sentences($evidence);
+        $hasEvidence = mb_strlen(trim($evidence)) >= 25
+            && stripos($evidence, 'No extractable content') === false
+            && stripos($evidence, 'No submission evidence') === false;
+
+        $evidenceTokens = $this->tokens($evidence);
+        $results = [];
+        $unsupported = [];
+        $nextSteps = [];
+        $hasCompleted = false;
+        $hasPartial = false;
+        $hasRevision = false;
+
+        foreach ($requirements as $requirement) {
+            $id = (int) ($requirement['id'] ?? 0);
+            $description = trim((string) ($requirement['description'] ?? ''));
+            $required = $this->tokens($description);
+
+            if (! $hasEvidence || $required === []) {
+                $results[] = [
+                    'requirement_id' => $id,
+                    'status' => 'unable_to_verify',
+                    'completion_ratio' => 0,
+                    'evidence' => '',
+                    'explanation' => $hasEvidence
+                        ? 'The requirement has no checkable terms to match against the submission.'
+                        : 'No inspectable submission evidence is available for this requirement.',
+                    'recommendation' => 'Submit a detailed report, document or verifiable link that addresses this requirement.',
+                ];
+                $nextSteps[] = 'Provide evidence for: '.$description;
+                continue;
+            }
+
+            $intersection = array_values(array_intersect($required, $evidenceTokens));
+            $coverage = count($intersection) / count($required);
+            $quote = $this->bestEvidenceSentence($sentences, $required);
+
+            if ($coverage >= 0.6 && $quote !== '') {
+                $status = 'completed';
+                $ratio = 1.0;
+                $hasCompleted = true;
+            } elseif ($coverage >= 0.3 && $quote !== '') {
+                $status = 'partially_completed';
+                $ratio = 0.5;
+                $hasPartial = true;
+            } elseif ($coverage > 0.0) {
+                $status = 'needs_revision';
+                $ratio = 0.0;
+                $hasRevision = true;
+                $unsupported[] = 'Only a partial or indirect reference to "'.$description.'" was found.';
+            } else {
+                $status = 'unable_to_verify';
+                $ratio = 0.0;
+                $unsupported[] = 'No supporting evidence was found for "'.$description.'".';
+            }
+
+            if ($status === 'needs_revision' || $status === 'unable_to_verify') {
+                $nextSteps[] = 'Add verifiable evidence for: '.$description;
+            }
+
+            $results[] = [
+                'requirement_id' => $id,
+                'status' => $status,
+                'completion_ratio' => $ratio,
+                'evidence' => $quote,
+                'explanation' => match ($status) {
+                    'completed' => 'The submission contains a concrete passage covering the requirement.',
+                    'partially_completed' => 'Part of the requirement is evidenced, but coverage is incomplete.',
+                    'needs_revision' => 'The requirement is mentioned only indirectly and needs stronger evidence.',
+                    default => 'The submission does not contain evidence this requirement was delivered.',
+                },
+                'recommendation' => $status === 'completed' ? '' : 'Attach or describe the completed work for this requirement.',
+            ];
+        }
+
+        $overall = $hasCompleted && ! $hasPartial && ! $hasRevision
+            ? 'completed'
+            : ($hasCompleted || $hasPartial ? 'partially_completed' : ($hasRevision ? 'needs_revision' : ($hasEvidence ? 'not_started' : 'unable_to_verify')));
+
+        return [
+            'summary' => $hasEvidence
+                ? 'Evidence-based assessment completed against '.count($requirements).' requirement(s).'
+                : 'No inspectable submission evidence was available; progress was not credited.',
+            'confidence' => $hasEvidence ? 0.85 : 0.4,
+            'requirements' => $results,
+            'unsupported_claims' => array_values(array_unique($unsupported)),
+            'next_steps' => array_values(array_unique($nextSteps)),
+            'overall_status' => $overall,
+        ];
+    }
+
+    /**
+     * @param  list<string>  $sentences
+     * @param  list<string>  $terms
+     */
+    private function bestEvidenceSentence(array $sentences, array $terms): string
+    {
+        $best = '';
+        $bestScore = 0;
+
+        foreach ($sentences as $sentence) {
+            $tokens = $this->tokens($sentence);
+            $score = count(array_intersect($terms, $tokens));
+
+            if ($score > $bestScore) {
+                $bestScore = $score;
+                $best = trim($sentence);
+            }
+        }
+
+        if ($bestScore === 0) {
+            return '';
+        }
+
+        return mb_substr($best, 0, 500);
     }
 
     /**

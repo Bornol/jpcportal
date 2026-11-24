@@ -2,8 +2,21 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../../auth/useAuth'
 import { PATHS } from '../../routes/paths'
-import { sanitize } from '../../utils/ai/sanitizeAiContent'
+import { AiMarkdown } from '../../components/ai/AiMarkdown'
+import { AiChatAttachmentTray, type PendingChatAttachment, type PendingChatLink } from '../../components/ai/AiChatAttachmentTray'
 import { getApiErrorMessage } from '../../utils/apiError'
+import {
+  AI_DOCUMENT_ACCEPT,
+  AI_IMAGE_ACCEPT,
+  AI_SPREADSHEET_ACCEPT,
+  attachmentStatusClass,
+  attachmentStatusLabel,
+  describeAttachmentType,
+  formatFileSize,
+  isSafeHttpUrl,
+  linkHostname,
+  validateChatAttachment,
+} from '../../utils/aiAttachments'
 import { JpcAideLogo, JPC_AIDE_NAME, JPC_AIDE_TAGLINE } from '../../components/ai/JpcAideLogo'
 import {
   AI_LANGUAGE_OPTIONS,
@@ -14,6 +27,7 @@ import {
 import {
   employeeAiAssistantService,
   setSummaryTransfer,
+  type EmployeeAiAttachment,
   type EmployeeAiConversation,
   type EmployeeAiMessage,
   type EmployeeAiSavedSummary,
@@ -38,6 +52,98 @@ function shortDate(value?: string | null): string {
 
 function isSummaryLike(content: string): boolean {
   return /summary|accomplish|completed tasks|challenges encountered|next plans|next steps|##|recommendations/i.test(content)
+}
+
+/** Render plain user text with safe, clickable http(s) links only. */
+function linkifyText(text: string) {
+  return text.split(/(https?:\/\/[^\s<]+)/g).map((part, index) => {
+    if (/^https?:\/\//i.test(part) && isSafeHttpUrl(part)) {
+      return (
+        <a
+          key={`${part}-${index}`}
+          href={part}
+          target="_blank"
+          rel="noopener noreferrer nofollow"
+          className="underline decoration-blue-200 underline-offset-2 hover:decoration-white"
+        >
+          {part}
+        </a>
+      )
+    }
+
+    return <span key={`text-${index}`}>{part}</span>
+  })
+}
+
+function MessageAttachmentList({
+  attachments,
+  isUser,
+  onDownload,
+}: {
+  attachments: EmployeeAiAttachment[]
+  isUser: boolean
+  onDownload: (attachment: EmployeeAiAttachment) => void
+}) {
+  if (attachments.length === 0) return null
+
+  return (
+    <div className="mt-2 space-y-2">
+      {attachments.map((attachment) => {
+        const isLink = Boolean(attachment.url)
+        const status = attachmentStatusLabel(attachment.processing_status)
+        const statusClass = isUser ? 'text-blue-100' : attachmentStatusClass(attachment.processing_status)
+
+        return (
+          <div
+            key={attachment.id}
+            className={`rounded-xl border p-2.5 text-left ${isUser ? 'border-blue-300/60 bg-blue-700/40' : 'border-slate-200 bg-slate-50'}`}
+          >
+            <div className="flex items-start gap-2">
+              <span className="mt-0.5 text-base" aria-hidden="true">{isLink ? '🔗' : '📎'}</span>
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-sm font-semibold" title={attachment.original_filename}>
+                  {attachment.original_filename}
+                </p>
+                {isLink && attachment.url ? (
+                  <>
+                    <a
+                      href={attachment.url}
+                      target="_blank"
+                      rel="noopener noreferrer nofollow"
+                      className={`mt-0.5 block truncate text-xs underline ${isUser ? 'text-blue-100' : 'text-blue-700'}`}
+                    >
+                      {linkHostname(attachment.url)} ↗
+                    </a>
+                    <p className={`truncate text-[11px] ${isUser ? 'text-blue-200' : 'text-slate-500'}`} title={attachment.url}>
+                      External link · not fetched or verified by JPC AIDE
+                    </p>
+                  </>
+                ) : (
+                  <p className={`text-[11px] ${isUser ? 'text-blue-100' : 'text-slate-500'}`}>
+                    {describeAttachmentType(attachment.original_filename)}
+                    {attachment.file_size ? ` · ${formatFileSize(attachment.file_size)}` : ''}
+                  </p>
+                )}
+                <p className={`mt-0.5 text-[11px] font-medium ${statusClass}`}>
+                  {status}
+                  {attachment.processing_error ? ` — ${attachment.processing_error}` : ''}
+                </p>
+                {attachment.download_url ? (
+                  <button
+                    type="button"
+                    onClick={() => onDownload(attachment)}
+                    className={`mt-1 text-[11px] font-semibold underline ${isUser ? 'text-white' : 'text-blue-700 hover:text-blue-800'}`}
+                  >
+                    Download
+                  </button>
+                ) : null}
+              </div>
+            </div>
+          </div>
+        )
+      })}
+    </div>
+  )
 }
 
 function TypingIndicator() {
@@ -83,7 +189,9 @@ function SummaryCard({
           {onDelete ? <button type="button" onClick={() => onDelete(summary)} className="rounded-lg border border-red-200 px-3 py-1.5 text-xs font-medium text-red-600 hover:bg-red-50">Delete</button> : null}
         </div>
       </div>
-      <pre className="mt-3 max-h-64 overflow-auto whitespace-pre-wrap rounded-lg bg-slate-50 p-3 text-sm text-slate-700 font-sans">{summary.summary_content}</pre>
+      <div className="mt-3 max-h-64 overflow-auto rounded-lg bg-slate-50 p-3">
+        <AiMarkdown content={summary.summary_content} />
+      </div>
     </div>
   )
 }
@@ -97,6 +205,13 @@ export default function EmployeeAiAssistantPage() {
   const [selectedConversationId, setSelectedConversationId] = useState<number | null>(null)
   const [messages, setMessages] = useState<EmployeeAiMessage[]>([])
   const [input, setInput] = useState('')
+  const [pendingFiles, setPendingFiles] = useState<PendingChatAttachment[]>([])
+  const [pendingLinks, setPendingLinks] = useState<PendingChatLink[]>([])
+  const [attachmentMenuOpen, setAttachmentMenuOpen] = useState(false)
+  const [showLinkInput, setShowLinkInput] = useState(false)
+  const [linkInput, setLinkInput] = useState('')
+  const [linkInputError, setLinkInputError] = useState('')
+  const [dragActive, setDragActive] = useState(false)
   const [search, setSearch] = useState('')
   const [loadingConversations, setLoadingConversations] = useState(false)
   const [loadingMessages, setLoadingMessages] = useState(false)
@@ -115,6 +230,9 @@ export default function EmployeeAiAssistantPage() {
   const [savingLanguage, setSavingLanguage] = useState(false)
   const [usage, setUsage] = useState<EmployeeAiUsageStatus | null>(null)
   const messagesEndRef = useRef<HTMLDivElement>(null)
+  const documentInputRef = useRef<HTMLInputElement>(null)
+  const imageInputRef = useRef<HTMLInputElement>(null)
+  const spreadsheetInputRef = useRef<HTMLInputElement>(null)
 
   const loadUsage = useCallback(async () => {
     try {
@@ -211,14 +329,105 @@ export default function EmployeeAiAssistantPage() {
       setSelectedConversationId(Number(conv.id))
       setMessages([])
       setInput('')
+      clearPendingAttachments()
     } catch (e) {
       setNotice({ type: 'error', message: getApiErrorMessage(e, 'Failed to start a new chat.') })
     }
   }
 
+  const addPendingFiles = (fileList: FileList | File[] | null) => {
+    if (!fileList) return
+
+    const incoming = Array.from(fileList)
+    if (incoming.length === 0) return
+
+    const next = [...pendingFiles]
+    const errors: string[] = []
+
+    for (const file of incoming) {
+      const error = validateChatAttachment(file, next.length)
+
+      if (error) {
+        errors.push(error)
+        continue
+      }
+
+      next.push({
+        id: `pending-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        file,
+        previewUrl: file.type.startsWith('image/') ? URL.createObjectURL(file) : undefined,
+        status: 'ready',
+      })
+    }
+
+    setPendingFiles(next)
+
+    if (errors.length > 0) {
+      setNotice({ type: 'error', message: errors.join(' ') })
+    }
+  }
+
+  const removePendingFile = (id: string) => {
+    setPendingFiles((previous) => {
+      const target = previous.find((item) => item.id === id)
+      if (target?.previewUrl) URL.revokeObjectURL(target.previewUrl)
+      return previous.filter((item) => item.id !== id)
+    })
+  }
+
+  const removePendingLink = (id: string) => {
+    setPendingLinks((previous) => previous.filter((item) => item.id !== id))
+  }
+
+  const handleAddLink = () => {
+    const url = linkInput.trim()
+
+    if (!isSafeHttpUrl(url)) {
+      setLinkInputError('Enter a valid http:// or https:// link.')
+      return
+    }
+
+    if (pendingLinks.length >= 5) {
+      setLinkInputError('You can share up to 5 links per message.')
+      return
+    }
+
+    if (!pendingLinks.some((item) => item.url === url)) {
+      setPendingLinks((previous) => [...previous, { id: `link-${Date.now()}`, url }])
+    }
+
+    setLinkInput('')
+    setLinkInputError('')
+    setShowLinkInput(false)
+  }
+
+  const clearPendingAttachments = () => {
+    pendingFiles.forEach((item) => {
+      if (item.previewUrl) URL.revokeObjectURL(item.previewUrl)
+    })
+    setPendingFiles([])
+    setPendingLinks([])
+  }
+
+  const handleDownloadAttachment = async (attachment: EmployeeAiAttachment) => {
+    try {
+      await employeeAiAssistantService.downloadAttachment(attachment)
+    } catch (e) {
+      setNotice({ type: 'error', message: getApiErrorMessage(e, 'Failed to download the attachment.') })
+    }
+  }
+
+  const typedLinkPreview = useMemo(() => {
+    const match = input.match(/https?:\/\/[^\s<]+/i)
+    return match && isSafeHttpUrl(match[0]) ? match[0] : null
+  }, [input])
+
   const handleSend = async () => {
     const text = input.trim()
-    if (!text || sending) return
+    const files = pendingFiles.map((item) => item.file)
+    const links = pendingLinks.map((item) => item.url)
+
+    if ((!text && files.length === 0 && links.length === 0) || sending) return
 
     if (usage && usage.remaining <= 0) {
       setNotice({ type: 'error', message: 'You have reached your daily AI usage limit. Please try again tomorrow.' })
@@ -228,24 +437,41 @@ export default function EmployeeAiAssistantPage() {
     setSending(true)
     setNotice(null)
     setInput('')
+    setPendingFiles((previous) => previous.map((item) => ({ ...item, status: 'uploading', error: undefined })))
+
+    const optimisticAttachments: EmployeeAiAttachment[] = pendingFiles.map((item, index) => ({
+      id: `temp-attachment-${index}`,
+      original_filename: item.file.name,
+      mime_type: item.file.type || null,
+      file_size: item.file.size,
+      extension: null,
+      processing_status: 'processing',
+    }))
 
     const optimistic: EmployeeAiMessage = {
       id: `temp-${Date.now()}`,
       conversation_id: selectedConversationId,
       role: 'user',
       content: text,
+      attachments: optimisticAttachments,
       created_at: new Date().toISOString(),
     }
     setMessages((prev) => [...prev, optimistic])
 
     try {
-      const result = await employeeAiAssistantService.chat(selectedConversationId, text, languagePreference)
+      const result = await employeeAiAssistantService.chat(
+        selectedConversationId,
+        text,
+        languagePreference,
+        files,
+        links,
+      )
       if (result.conversation_id && !selectedConversationId) {
         setSelectedConversationId(Number(result.conversation_id))
       }
 
       // Replace the optimistic bubble with the persisted user message so the
-      // message survives a refresh, then append the assistant reply once.
+      // message and its attachments survive a refresh, then append the reply.
       setMessages((prev) => {
         const next = prev.filter((m) => String(m.id) !== String(optimistic.id))
         const persistedUser = result.user_message ?? null
@@ -260,9 +486,7 @@ export default function EmployeeAiAssistantPage() {
         return next
       })
 
-      // Refresh the Conversation History entry in place: new conversations are
-      // prepended immediately, existing ones move to the top with their new
-      // title/timestamp/preview. The active conversation stays selected.
+      // Refresh the Conversation History entry in place.
       if (result.conversation) {
         setConversations((prev) => {
           const next = prev.filter((c) => String(c.id) !== String(result.conversation_id))
@@ -272,13 +496,20 @@ export default function EmployeeAiAssistantPage() {
         void loadConversations(search)
       }
 
+      clearPendingAttachments()
+
       if (!result.ok) {
         setNotice({ type: 'error', message: `${JPC_AIDE_NAME} is unavailable right now. Your message was saved; you can try again.` })
       }
     } catch (e) {
       setMessages((prev) => prev.filter((m) => String(m.id) !== String(optimistic.id)))
       setInput(text)
-      setNotice({ type: 'error', message: getApiErrorMessage(e, 'Failed to send your message. Your message was not lost from the input.') })
+      setPendingFiles((previous) => previous.map((item) => ({
+        ...item,
+        status: 'error',
+        error: 'Upload failed. Remove this file or try again.',
+      })))
+      setNotice({ type: 'error', message: getApiErrorMessage(e, 'Failed to send your message. Your text and attachments were kept so you can retry.') })
     } finally {
       setSending(false)
       void loadUsage()
@@ -365,11 +596,15 @@ export default function EmployeeAiAssistantPage() {
     setSelectedConversationId(null)
     setMessages([])
     setInput('')
+    clearPendingAttachments()
     setNotice({ type: 'info', message: 'Started a fresh view. Your previous conversations are still saved in history.' })
   }
 
   const latestAssistant = [...messages].reverse().find((m) => m.role === 'assistant')
   const latestIsSummary = latestAssistant ? isSummaryLike(latestAssistant.content) : false
+  const composerDisabled = sending || Boolean(usage && usage.remaining <= 0)
+  const attachmentCount = pendingFiles.length + pendingLinks.length
+  const canSend = Boolean(input.trim() || pendingFiles.length > 0 || pendingLinks.length > 0)
 
   const handleLanguagePreferenceChange = async (next: AiLanguagePreference) => {
     const previous = languagePreference
@@ -538,7 +773,7 @@ export default function EmployeeAiAssistantPage() {
               const showSave = message.role === 'assistant'
               return (
                 <div key={String(message.id)} className={`flex ${isUser ? 'justify-end' : 'justify-start'}`}>
-                  <div className={`max-w-[92%] rounded-2xl px-4 py-3 shadow-sm sm:max-w-[80%] ${isUser ? 'rounded-br-md bg-blue-600 text-white' : 'rounded-bl-md border border-slate-200 bg-white text-slate-800'}`}>
+                  <div className={`min-w-0 max-w-[92%] rounded-2xl px-4 py-3 shadow-sm sm:max-w-[80%] ${isUser ? 'rounded-br-md bg-blue-600 text-white' : 'rounded-bl-md border border-slate-200 bg-white text-slate-800'}`}>
                     {!isUser && (
                       <div className="mb-2 flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wide text-indigo-700">
                         <JpcAideLogo size={14} />
@@ -547,7 +782,20 @@ export default function EmployeeAiAssistantPage() {
                       </div>
                     )}
                     {isUser && <div className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-blue-100">You</div>}
-                    <div className="whitespace-pre-wrap text-sm leading-6">{sanitize(message.content)}</div>
+                    {isUser ? (
+                      message.content ? (
+                        <div className="whitespace-pre-wrap break-words text-sm leading-6">{linkifyText(message.content)}</div>
+                      ) : null
+                    ) : (
+                      <AiMarkdown content={message.content} />
+                    )}
+                    {message.attachments && message.attachments.length > 0 ? (
+                      <MessageAttachmentList
+                        attachments={message.attachments}
+                        isUser={isUser}
+                        onDownload={(attachment) => void handleDownloadAttachment(attachment)}
+                      />
+                    ) : null}
                     <div className={`mt-2 flex flex-wrap items-center gap-3 text-[11px] ${isUser ? 'text-blue-100' : 'text-slate-400'}`}>
                       <span>{formatDate(message.created_at)}</span>
                       {showSave && !String(message.id).startsWith('temp-') ? (
@@ -569,23 +817,146 @@ export default function EmployeeAiAssistantPage() {
             </div>
           )}
 
-          <div className="border-t border-slate-200 bg-white p-4 sm:p-5">
+          <div
+            className={`relative border-t border-slate-200 bg-white p-4 transition-colors sm:p-5 ${dragActive ? 'bg-blue-50' : ''}`}
+            onDragOver={(e) => { e.preventDefault(); if (!composerDisabled) setDragActive(true) }}
+            onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragActive(false) }}
+            onDrop={(e) => {
+              e.preventDefault()
+              setDragActive(false)
+              if (!composerDisabled) addPendingFiles(e.dataTransfer.files)
+            }}
+          >
+            {dragActive && (
+              <div className="pointer-events-none absolute inset-2 z-10 flex items-center justify-center rounded-xl border-2 border-dashed border-blue-400 bg-blue-50/95 text-sm font-medium text-blue-700">
+                Drop files here to attach
+              </div>
+            )}
+
             <label htmlFor="employee-ai-message" className="mb-2 block text-sm font-medium text-slate-700">Message</label>
-            <textarea
-              id="employee-ai-message"
-              rows={4}
-              value={input}
-              onChange={(e) => setInput(e.target.value.slice(0, 4000))}
-              onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void handleSend() } }}
-              placeholder={usage && usage.remaining <= 0 ? 'You have reached your daily AI usage limit. Please try again tomorrow.' : 'Describe your completed tasks, accomplishments, challenges, or ask for help drafting a summary...'}
-              className="w-full resize-y rounded-xl border border-slate-300 px-4 py-3 text-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100 disabled:bg-slate-50 disabled:cursor-not-allowed"
-              disabled={sending || Boolean(usage && usage.remaining <= 0)}
+
+            <AiChatAttachmentTray
+              files={pendingFiles}
+              links={pendingLinks}
+              disabled={sending}
+              onRemoveFile={removePendingFile}
+              onRemoveLink={removePendingLink}
             />
-            <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
-              <span className="text-xs text-slate-400">{input.length}/4000 · Enter to send, Shift+Enter for a new line</span>
-              <button type="button" onClick={() => void handleSend()} disabled={sending || !input.trim() || Boolean(usage && usage.remaining <= 0)} className="rounded-lg bg-blue-600 px-5 py-2.5 text-sm font-medium text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50">
+
+            {typedLinkPreview && attachmentCount === 0 && (
+              <div className="mb-3 flex items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-800">
+                <span aria-hidden="true">🔗</span>
+                <span className="font-medium">Link preview:</span>
+                <a href={typedLinkPreview} target="_blank" rel="noopener noreferrer nofollow" className="truncate underline">{typedLinkPreview}</a>
+              </div>
+            )}
+
+            <div className="flex items-start gap-2">
+              <div className="relative pt-0.5">
+                <button
+                  type="button"
+                  aria-label="Add attachment"
+                  aria-expanded={attachmentMenuOpen}
+                  aria-haspopup="menu"
+                  onClick={() => setAttachmentMenuOpen((open) => !open)}
+                  disabled={composerDisabled}
+                  className="rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-lg leading-none text-slate-600 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  📎
+                </button>
+
+                {attachmentMenuOpen && (
+                  <div role="menu" aria-label="Attachment options" className="absolute bottom-full left-0 z-20 mb-2 w-56 overflow-hidden rounded-xl border border-slate-200 bg-white py-1 shadow-xl">
+                    <button type="button" role="menuitem" onClick={() => { documentInputRef.current?.click(); setAttachmentMenuOpen(false) }} className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-slate-700 hover:bg-slate-50">
+                      <span aria-hidden="true">📄</span> Upload Documents
+                    </button>
+                    <button type="button" role="menuitem" onClick={() => { imageInputRef.current?.click(); setAttachmentMenuOpen(false) }} className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-slate-700 hover:bg-slate-50">
+                      <span aria-hidden="true">🖼️</span> Upload Images
+                    </button>
+                    <button type="button" role="menuitem" onClick={() => { spreadsheetInputRef.current?.click(); setAttachmentMenuOpen(false) }} className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-slate-700 hover:bg-slate-50">
+                      <span aria-hidden="true">📊</span> Upload Spreadsheets
+                    </button>
+                    <button type="button" role="menuitem" onClick={() => { setShowLinkInput(true); setAttachmentMenuOpen(false); setLinkInputError('') }} className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-slate-700 hover:bg-slate-50">
+                      <span aria-hidden="true">🔗</span> Share a Link
+                    </button>
+                  </div>
+                )}
+
+                <input
+                  ref={documentInputRef}
+                  type="file"
+                  multiple
+                  accept={AI_DOCUMENT_ACCEPT}
+                  className="hidden"
+                  onChange={(e) => { addPendingFiles(e.target.files); e.target.value = '' }}
+                />
+                <input
+                  ref={imageInputRef}
+                  type="file"
+                  multiple
+                  accept={AI_IMAGE_ACCEPT}
+                  className="hidden"
+                  onChange={(e) => { addPendingFiles(e.target.files); e.target.value = '' }}
+                />
+                <input
+                  ref={spreadsheetInputRef}
+                  type="file"
+                  multiple
+                  accept={AI_SPREADSHEET_ACCEPT}
+                  className="hidden"
+                  onChange={(e) => { addPendingFiles(e.target.files); e.target.value = '' }}
+                />
+              </div>
+
+              <textarea
+                id="employee-ai-message"
+                rows={4}
+                value={input}
+                onChange={(e) => setInput(e.target.value.slice(0, 4000))}
+                onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void handleSend() } }}
+                placeholder={usage && usage.remaining <= 0 ? 'You have reached your daily AI usage limit. Please try again tomorrow.' : 'Describe your completed tasks, accomplishments, challenges, attach a document, or ask for help drafting a summary...'}
+                className="min-h-[104px] flex-1 resize-y rounded-xl border border-slate-300 px-4 py-3 text-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100 disabled:bg-slate-50 disabled:cursor-not-allowed"
+                disabled={composerDisabled}
+              />
+
+              <button
+                type="button"
+                onClick={() => void handleSend()}
+                disabled={composerDisabled || !canSend}
+                className="rounded-lg bg-blue-600 px-5 py-2.5 text-sm font-medium text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+              >
                 {sending ? 'Sending...' : 'Send'}
               </button>
+            </div>
+
+            {showLinkInput && (
+              <form
+                onSubmit={(e) => { e.preventDefault(); handleAddLink() }}
+                className="mt-3 rounded-xl border border-blue-200 bg-blue-50 p-3"
+              >
+                <label htmlFor="employee-ai-link" className="mb-1 block text-xs font-semibold uppercase tracking-wide text-blue-800">Share a link</label>
+                <div className="flex flex-wrap gap-2">
+                  <input
+                    id="employee-ai-link"
+                    type="url"
+                    value={linkInput}
+                    onChange={(e) => { setLinkInput(e.target.value); setLinkInputError('') }}
+                    placeholder="https://example.com/document"
+                    className="min-w-0 flex-1 rounded-lg border border-blue-200 bg-white px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-200"
+                    maxLength={2048}
+                  />
+                  <button type="submit" className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700">Add link</button>
+                  <button type="button" onClick={() => { setShowLinkInput(false); setLinkInput(''); setLinkInputError('') }} className="rounded-lg border border-blue-200 bg-white px-4 py-2 text-sm text-slate-700">Cancel</button>
+                </div>
+                {linkInputError ? <p className="mt-1 text-xs font-medium text-red-700">{linkInputError}</p> : <p className="mt-1 text-xs text-blue-700">Only http:// and https:// links are accepted. JPC AIDE never fetches external links automatically.</p>}
+              </form>
+            )}
+
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+              <span className="text-xs text-slate-400">
+                {input.length}/4000 · {attachmentCount}/5 attachments · Enter to send, Shift+Enter for a new line
+              </span>
+              <span className="text-xs text-slate-400">PDF, Word, Excel, PowerPoint, TXT, CSV, JPG, PNG, WEBP · max 20 MB each</span>
             </div>
           </div>
         </section>
@@ -643,7 +1014,9 @@ export default function EmployeeAiAssistantPage() {
             </div>
             <div className="mt-4">
               <label className="mb-1 block text-sm font-medium text-slate-700">Summary preview</label>
-              <pre className="max-h-56 overflow-auto whitespace-pre-wrap rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-700 font-sans">{saveTarget.content}</pre>
+              <div className="max-h-56 overflow-auto rounded-lg border border-slate-200 bg-slate-50 p-3">
+                <AiMarkdown content={saveTarget.content} />
+              </div>
             </div>
             <div className="mt-5 flex flex-wrap justify-end gap-2">
               <button type="button" onClick={() => setSaveTarget(null)} className="rounded-lg border border-slate-200 px-4 py-2 text-sm text-slate-700">Cancel</button>

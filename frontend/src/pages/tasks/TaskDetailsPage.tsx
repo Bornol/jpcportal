@@ -6,6 +6,7 @@ import { ConfirmDialog } from '../../components/common/ConfirmDialog'
 import { TaskPriorityBadge } from '../../components/tasks/TaskPriorityBadge'
 import { TaskProgressBar } from '../../components/tasks/TaskProgressBar'
 import { TaskProgressHistory } from '../../components/tasks/TaskProgressHistory'
+import { TaskRequirementAssessment } from '../../components/tasks/TaskRequirementAssessment'
 import { TaskStatusBadge } from '../../components/tasks/TaskStatusBadge'
 import { TaskTimeline } from '../../components/tasks/TaskTimeline'
 import { useActivityLogs } from '../../hooks/useActivityLogs'
@@ -13,9 +14,10 @@ import { useTask } from '../../hooks/useTasks'
 import { getApiErrorMessage, getApiFieldErrors, type FieldErrors } from '../../utils/apiError'
 import * as assignmentService from '../../services/taskAssignmentService'
 import { cancelTask } from '../../services/taskService'
-import { deadlineLabel, decisionLabel, formatDate, formatDateTime, toNumber } from '../../utils/task'
+import { assignmentLabel, deadlineLabel, decisionLabel, formatDate, formatDateTime, toNumber } from '../../utils/task'
 import { PATHS } from '../../routes/paths'
 import type {
+  AiProgressAssessment,
   ReviewDecision,
   SubmissionMethod,
   Task,
@@ -25,8 +27,6 @@ import type {
   TaskSubmission,
   TaskTimelineItem,
 } from '../../types/task'
-
-const PROGRESS_STATUSES = ['assigned', 'accepted', 'in_progress', 'rejected']
 
 const SUBMISSION_METHODS: { value: SubmissionMethod; label: string; hint: string }[] = [
   {
@@ -66,10 +66,6 @@ function replaceAssignment(task: Task, updated: TaskAssignment): Task {
       ? existing.map((assignment) => (assignment.id === updated.id ? updated : assignment))
       : [...existing, updated],
   }
-}
-
-function assignmentLabel(assignment: TaskAssignment): string {
-  return assignment.employee?.name ?? `Employee #${assignment.employee_id}`
 }
 
 function overallProgress(task: Task): number {
@@ -215,13 +211,12 @@ function TaskDetailsContent({ taskId }: { taskId: string }) {
   const [selectedId, setSelectedId] = useState<number | null>(null)
   const [progress, setProgress] = useState<TaskProgress[]>([])
   const [reviews, setReviews] = useState<TaskReview[]>([])
+  const [assessment, setAssessment] = useState<AiProgressAssessment | null>(null)
   const [historyLoading, setHistoryLoading] = useState(false)
   const [busy, setBusy] = useState(false)
   const [feedback, setFeedback] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
-  const [percentage, setPercentage] = useState('')
-  const [progressComment, setProgressComment] = useState('')
   const [submissions, setSubmissions] = useState<TaskSubmission[]>([])
   const [submissionMethod, setSubmissionMethod] = useState<SubmissionMethod>('upload')
   const [submissionFiles, setSubmissionFiles] = useState<File[]>([])
@@ -260,21 +255,25 @@ function TaskDetailsContent({ taskId }: { taskId: string }) {
       setHistoryLoading(true)
 
       try {
-        const [progressResponse, reviewResponse, submissionResponse] = await Promise.all([
-          assignmentService.getAssignmentProgress(effectiveSelectedId),
-          assignmentService.getAssignmentReviews(effectiveSelectedId),
-          assignmentService.getAssignmentSubmissions(effectiveSelectedId),
-        ])
+        const [progressResponse, reviewResponse, submissionResponse, assessmentResponse] =
+          await Promise.all([
+            assignmentService.getAssignmentProgress(effectiveSelectedId),
+            assignmentService.getAssignmentReviews(effectiveSelectedId),
+            assignmentService.getAssignmentSubmissions(effectiveSelectedId),
+            assignmentService.getAssignmentAssessment(effectiveSelectedId).catch(() => null),
+          ])
         if (active) {
           setProgress(progressResponse.data)
           setReviews(reviewResponse.data)
           setSubmissions(submissionResponse.data)
+          setAssessment(assessmentResponse?.data ?? null)
         }
       } catch {
         if (active) {
           setProgress([])
           setReviews([])
           setSubmissions([])
+          setAssessment(null)
         }
       } finally {
         if (active) {
@@ -386,47 +385,16 @@ function TaskDetailsContent({ taskId }: { taskId: string }) {
       const response = await action()
       applyUpdated(response.data)
       setFeedback(successMessage)
-      const history = await assignmentService.getAssignmentProgress(selected.id)
+      const [history, refreshedAssessment] = await Promise.all([
+        assignmentService.getAssignmentProgress(selected.id),
+        assignmentService.getAssignmentAssessment(selected.id).catch(() => null),
+      ])
       setProgress(history.data)
+      if (refreshedAssessment) {
+        setAssessment(refreshedAssessment.data)
+      }
     } catch (error_: unknown) {
       fail(error_, 'The action could not be completed.')
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  async function handleProgressSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    if (!selected) {
-      return
-    }
-
-    const value = Number.parseFloat(percentage)
-    if (!Number.isFinite(value) || value < 0 || value > 100) {
-      setActionError('Enter a percentage between 0 and 100.')
-      setFieldErrors({ percentage: ['Progress must be between 0 and 100.'] })
-      return
-    }
-
-    setBusy(true)
-    resetMessages()
-
-    try {
-      await assignmentService.updateAssignmentProgress(selected.id, {
-        percentage: value,
-        comment: progressComment.trim() || null,
-      })
-      const [refreshed, history] = await Promise.all([
-        assignmentService.getAssignment(selected.id),
-        assignmentService.getAssignmentProgress(selected.id),
-      ])
-      applyUpdated(refreshed.data)
-      setProgress(history.data)
-      setPercentage('')
-      setProgressComment('')
-      setFeedback('Progress updated.')
-    } catch (error_: unknown) {
-      fail(error_, 'Progress could not be updated.')
     } finally {
       setBusy(false)
     }
@@ -451,12 +419,16 @@ function TaskDetailsContent({ taskId }: { taskId: string }) {
         decision,
         remarks: reviewRemarks.trim(),
       })
-      const [refreshed, reviewList] = await Promise.all([
+      const [refreshed, reviewList, refreshedAssessment] = await Promise.all([
         assignmentService.getAssignment(selected.id),
         assignmentService.getAssignmentReviews(selected.id),
+        assignmentService.getAssignmentAssessment(selected.id).catch(() => null),
       ])
       applyUpdated(refreshed.data)
       setReviews(reviewList.data)
+      if (refreshedAssessment) {
+        setAssessment(refreshedAssessment.data)
+      }
       setReviewRemarks('')
       setFeedback('Review recorded.')
     } catch (error_: unknown) {
@@ -588,9 +560,6 @@ function TaskDetailsContent({ taskId }: { taskId: string }) {
     selected && isOwner && ['accepted', 'in_progress'].includes(selected.status),
   )
   const canResubmit = Boolean(selected && isOwner && selected.status === 'rejected')
-  const canUpdateProgress = Boolean(
-    selected && isOwner && PROGRESS_STATUSES.includes(selected.status),
-  )
   const canReview = Boolean(
     selected && isManager && ['submitted', 'under_review'].includes(selected.status),
   )
@@ -949,52 +918,16 @@ function TaskDetailsContent({ taskId }: { taskId: string }) {
             </div>
           ) : null}
 
-          {canUpdateProgress ? (
-            <form className="task-form" onSubmit={handleProgressSubmit}>
-              <h4>Update progress</h4>
-              <label className="task-form__field task-form__field--grow">
-                <span>Percentage</span>
-                <input
-                  type="range"
-                  min={0}
-                  max={100}
-                  step={1}
-                  value={percentage === '' ? 0 : Number(percentage)}
-                  aria-label="Progress percentage slider"
-                  onChange={(event) => setPercentage(event.target.value)}
-                />
-              </label>
-              <label className="task-form__field">
-                <span>Value</span>
-                <input
-                  type="number"
-                  min={0}
-                  max={100}
-                  value={percentage}
-                  required
-                  onChange={(event) => setPercentage(event.target.value)}
-                />
-              </label>
-              <label className="task-form__field task-form__field--grow">
-                <span>Comment</span>
-                <textarea
-                  rows={3}
-                  maxLength={5000}
-                  value={progressComment}
-                  placeholder="What did you complete?"
-                  onChange={(event) => setProgressComment(event.target.value)}
-                />
-              </label>
-              {fieldErrors.percentage?.[0] ? (
-                <span className="task-form__error task-form__error--block">
-                  {fieldErrors.percentage[0]}
-                </span>
-              ) : null}
-              <button type="submit" className="button" disabled={busy}>
-                Save progress
-              </button>
-            </form>
-          ) : null}
+          <section className="task-assessment-section">
+            <h4 className="task-timeline__heading">AI Progress Assessment</h4>
+            <p className="task-assessment__intro">
+              Progress is calculated automatically from the task requirements and the
+              evidence in your submitted reports and documents. It cannot be edited
+              manually. Submit an additional report or supporting evidence to improve
+              your verified progress.
+            </p>
+            <TaskRequirementAssessment assessment={assessment} loading={historyLoading} />
+          </section>
 
           {canReview ? (
             <form className="task-form" onSubmit={handleReviewSubmit}>

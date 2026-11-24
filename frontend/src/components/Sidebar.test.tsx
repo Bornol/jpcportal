@@ -35,6 +35,7 @@ function renderSidebar(role: string, path = '/', extraPermissions: string[] = []
     'employees.view',
     'tasks.view',
     'targets.view',
+    'calendar.view',
     ...extraPermissions,
   ])
 

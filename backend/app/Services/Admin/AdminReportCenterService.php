@@ -132,7 +132,7 @@ class AdminReportCenterService
             'ai_summary' => [
                 'executive_summary' => $this->extractSummary($aiSummary) ?? 'Report contains the formal documentation of assigned deliverables with documented references and completed milestones.',
                 'key_points' => $aiSummary?->key_findings ?? ['Delivered on schedule', 'Adheres to task specifications', 'Verified references attached'],
-                'disclaimer' => 'AI-generated summary based on recorded system data.',
+                'disclaimer' => "AI-generated summary for reference only. This summary is based on the employee's submitted report and may not contain all details. Review the original report and supporting documents before making any official decisions.",
             ],
             'ai_validation' => [
                 'requirement_checks' => $requirementChecks,

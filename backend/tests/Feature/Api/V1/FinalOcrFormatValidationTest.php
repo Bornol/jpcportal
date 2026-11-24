@@ -32,6 +32,14 @@ class FinalOcrFormatValidationTest extends TestCase
 {
     use RefreshDatabase;
 
+    private const FORMAT_MIMES = [
+        'pdf' => 'application/pdf',
+        'docx' => 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        'jpg' => 'image/jpeg',
+        'jpeg' => 'image/jpeg',
+        'png' => 'image/png',
+    ];
+
     private const FORMATS = ['pdf', 'docx', 'jpg', 'jpeg', 'png'];
 
     protected function setUp(): void
@@ -73,19 +81,21 @@ class FinalOcrFormatValidationTest extends TestCase
 
     public function test_report_document_upload_accepts_all_supported_formats(): void
     {
+        $this->withoutExceptionHandling();
         $user = $this->ownerWithReportsUpdate();
         $report = $this->makeReportWithVersion($user);
 
         foreach (self::FORMATS as $format) {
-            $fixture = base_path("tests/Fixtures/ocr/sample-q3.{$format}");
+            $fixture = realpath(base_path("tests/Fixtures/ocr/sample-q3.{$format}"));
+            $this->assertNotEmpty($fixture, "Missing fixture: {$format}");
             $this->assertFileExists($fixture, "Missing fixture: {$format}");
 
-            $uploaded = new UploadedFile($fixture, "sample-q3.{$format}", null, null, true);
+            $uploaded = new UploadedFile($fixture, "sample-q3.{$format}", self::FORMAT_MIMES[$format] ?? null, null, true);
 
             $response = $this->actingAs($user)
-                ->postJson("/api/v1/ai-processing/{$report->id}/documents", [
+                ->post("/api/v1/ai-processing/{$report->id}/documents", [
                     'file' => $uploaded,
-                ]);
+                ], ['Accept' => 'application/json']);
 
             $response->assertCreated();
             $response->assertJsonPath('success', true);
@@ -105,13 +115,13 @@ class FinalOcrFormatValidationTest extends TestCase
         $report = $this->makeReportWithVersion($user);
 
         foreach (self::FORMATS as $format) {
-            $fixture = base_path("tests/Fixtures/ocr/sample-q3.{$format}");
-            $uploaded = new UploadedFile($fixture, "sample-q3.{$format}", null, null, true);
+            $fixture = realpath(base_path("tests/Fixtures/ocr/sample-q3.{$format}"));
+            $uploaded = new UploadedFile($fixture, "sample-q3.{$format}", self::FORMAT_MIMES[$format] ?? null, null, true);
 
             $this->actingAs($user)
-                ->postJson("/api/v1/ai-processing/{$report->id}/documents", [
+                ->post("/api/v1/ai-processing/{$report->id}/documents", [
                     'file' => $uploaded,
-                ])
+                ], ['Accept' => 'application/json'])
                 ->assertCreated();
         }
 
@@ -138,13 +148,13 @@ class FinalOcrFormatValidationTest extends TestCase
         $report = $this->makeReportWithVersion($user);
 
         foreach (self::FORMATS as $format) {
-            $fixture = base_path("tests/Fixtures/ocr/sample-q3.{$format}");
-            $uploaded = new UploadedFile($fixture, "sample-q3.{$format}", null, null, true);
+            $fixture = realpath(base_path("tests/Fixtures/ocr/sample-q3.{$format}"));
+            $uploaded = new UploadedFile($fixture, "sample-q3.{$format}", self::FORMAT_MIMES[$format] ?? null, null, true);
 
             $this->actingAs($user)
-                ->postJson("/api/v1/ai-processing/{$report->id}/documents", [
+                ->post("/api/v1/ai-processing/{$report->id}/documents", [
                     'file' => $uploaded,
-                ])
+                ], ['Accept' => 'application/json'])
                 ->assertCreated();
         }
 

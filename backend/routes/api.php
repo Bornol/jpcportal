@@ -43,10 +43,13 @@ use App\Http\Controllers\Api\V1\DepartmentHead\DepartmentPerformanceController;
 use App\Http\Controllers\Api\V1\DepartmentHead\DepartmentRecommendationController;
 use App\Http\Controllers\Api\V1\DepartmentHead\DepartmentReportController;
 use App\Http\Controllers\Api\V1\DepartmentHead\DepartmentTargetController;
+use App\Http\Controllers\Api\V1\DepartmentHead\DepartmentTargetRemovalController;
+use App\Http\Controllers\Api\V1\DepartmentHead\DepartmentKpiTargetController;
 use App\Http\Controllers\Api\V1\DepartmentHead\DepartmentTaskController;
 use App\Http\Controllers\Api\V1\Employee\EmployeeAIInsightsController;
 use App\Http\Controllers\Api\V1\Employee\EmployeePortalController;
 use App\Http\Controllers\Api\V1\Employee\EmployeeTargetController;
+use App\Http\Controllers\Api\V1\Employee\EmployeeTargetRemovalController;
 use App\Http\Controllers\Api\V1\FeedbackController;
 use App\Http\Controllers\Api\V1\HealthController;
 use App\Http\Controllers\Api\V1\Hr\HrAchievementController;
@@ -55,6 +58,7 @@ use App\Http\Controllers\Api\V1\Hr\HrDashboardController;
 use App\Http\Controllers\Api\V1\Hr\HrEmployeeController;
 use App\Http\Controllers\Api\V1\Hr\HrTargetController;
 use App\Http\Controllers\Api\V1\Messages\MessageController;
+use App\Http\Controllers\Api\V1\Calendar\CalendarController;
 use App\Http\Controllers\Api\V1\Notifications\AnnouncementController;
 use App\Http\Controllers\Api\V1\Notifications\NotificationController;
 use App\Http\Controllers\Api\V1\Notifications\NotificationPreferenceController;
@@ -119,6 +123,25 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
             Route::get('/', PlanningController::class)->name('overview');
         });
 
+    // Unified School Calendar (Phase Unified Calendar): one data source and one
+    // API for Admin, HR, Department Head and Employee. Reads merge institution
+    // events with the real task, announcement and report tables; writes only
+    // touch `calendar_events` and are permission-gated per role.
+    Route::prefix('calendar')
+        ->middleware(['auth:sanctum', 'permission:calendar.view'])
+        ->name('calendar.')
+        ->group(function () {
+            Route::get('/', [CalendarController::class, 'index'])->name('index');
+            Route::get('/events/{calendarEvent}', [CalendarController::class, 'show'])
+                ->name('events.show');
+            Route::post('/events', [CalendarController::class, 'store'])
+                ->middleware('permission:calendar.manage')->name('events.store');
+            Route::put('/events/{calendarEvent}', [CalendarController::class, 'update'])
+                ->middleware('permission:calendar.manage')->name('events.update');
+            Route::delete('/events/{calendarEvent}', [CalendarController::class, 'destroy'])
+                ->middleware('permission:calendar.manage')->name('events.destroy');
+        });
+
     Route::prefix('admin/dashboard')
         ->middleware(['auth:sanctum', 'role:admin,hr,department_head'])
         ->name('admin.dashboard.')
@@ -166,6 +189,8 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
             Route::post('/{assignment}/resubmit', [TaskAssignmentController::class, 'resubmit'])->name('resubmit');
             Route::post('/{assignment}/progress', [TaskProgressController::class, 'store'])->name('progress.store');
             Route::get('/{assignment}/progress', [TaskProgressController::class, 'index'])->name('progress.index');
+            Route::get('/{assignment}/assessment', [TaskAssignmentController::class, 'assessment'])->name('assessment.show');
+            Route::post('/{assignment}/assessment/{assessment}/review', [TaskAssignmentController::class, 'reviewAssessment'])->name('assessment.review');
             Route::get('/{assignment}/reviews', [TaskReviewController::class, 'index'])->name('reviews.index');
             Route::get('/{assignment}/submissions', [TaskAssignmentController::class, 'submissions'])->name('submissions.index');
         });
@@ -669,6 +694,16 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
             Route::post('/targets/{target}/adjustments', [EmployeeTargetController::class, 'storeAdjustment'])
                 ->middleware('permission:reports.view')->name('targets.adjustments.store');
 
+            // KPI target removal requests. Employees never delete a target
+            // directly: they submit a reasoned request that only an authorized
+            // Department Head can approve (archive) or reject.
+            Route::get('/targets/{target}/removal-requests', [EmployeeTargetRemovalController::class, 'index'])
+                ->middleware('permission:reports.view')->name('targets.removal-requests.index');
+            Route::post('/targets/{target}/removal-requests', [EmployeeTargetRemovalController::class, 'store'])
+                ->middleware('permission:reports.view')->name('targets.removal-requests.store');
+            Route::post('/removal-requests/{removalRequest}/cancel', [EmployeeTargetRemovalController::class, 'cancel'])
+                ->middleware('permission:reports.view')->name('removal-requests.cancel');
+
             // Target achievement notes (author-only management).
             Route::get('/targets/{target}/notes', [EmployeeTargetController::class, 'notes'])
                 ->middleware('permission:reports.view')->name('targets.notes.index');
@@ -707,6 +742,8 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
                 Route::post('/summaries', [\App\Http\Controllers\Api\V1\Employee\EmployeeAiAssistantController::class, 'storeSummary'])->name('summaries.store');
                 Route::get('/summaries/{summary}', [\App\Http\Controllers\Api\V1\Employee\EmployeeAiAssistantController::class, 'showSummary'])->name('summaries.show');
                 Route::delete('/summaries/{summary}', [\App\Http\Controllers\Api\V1\Employee\EmployeeAiAssistantController::class, 'destroySummary'])->name('summaries.destroy');
+                Route::get('/attachments/{attachment}', [\App\Http\Controllers\Api\V1\Employee\EmployeeAiAssistantController::class, 'showAttachment'])->name('attachments.show');
+                Route::get('/attachments/{attachment}/download', [\App\Http\Controllers\Api\V1\Employee\EmployeeAiAssistantController::class, 'downloadAttachment'])->name('attachments.download');
             });
         });
         // HR Portal (Phase 3.3-W) — HR-scoped surface, NOT admin.
@@ -809,7 +846,35 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
             Route::get('/reports/{report}', [DepartmentReportController::class, 'show'])->name('reports.show');
             Route::post('/reports/{report}/review', [DepartmentReportController::class, 'review'])->name('reports.review');
 
+            // Read-only Department Head view of the Admin KPI Target Register.
+            // Reuses `employee_targets` (the exact table the Admin page reads),
+            // scoped to employees of the head's own department. No write routes:
+            // Department Heads cannot edit or delete Admin-created KPI targets.
+            Route::get('/kpi-targets', [DepartmentKpiTargetController::class, 'index'])->name('kpi-targets.index');
+            Route::get('/kpi-targets/{target}', [DepartmentKpiTargetController::class, 'show'])
+                ->whereNumber('target')->name('kpi-targets.show');
+
+            // Department Targets & Planning — one official KPI record per
+            // department target, deliverables linked from real tasks, and
+            // progress derived only from verified (approved) deliverables.
             Route::get('/targets', [DepartmentTargetController::class, 'index'])->name('targets.index');
+            Route::get('/targets/options', [DepartmentTargetController::class, 'options'])->name('targets.options');
+            Route::post('/targets', [DepartmentTargetController::class, 'store'])->name('targets.store');
+            Route::get('/targets/{target}', [DepartmentTargetController::class, 'show'])->name('targets.show');
+            Route::patch('/targets/{target}', [DepartmentTargetController::class, 'update'])->name('targets.update');
+            Route::delete('/targets/{target}', [DepartmentTargetController::class, 'destroy'])->name('targets.destroy');
+            Route::post('/targets/{target}/assign', [DepartmentTargetController::class, 'assign'])->name('targets.assign');
+            Route::post('/targets/{target}/tasks', [DepartmentTargetController::class, 'linkTask'])->name('targets.tasks.link');
+            Route::delete('/targets/{target}/tasks/{task}', [DepartmentTargetController::class, 'unlinkTask'])->name('targets.tasks.unlink');
+
+            // KPI removal requests raised by employees of this department.
+            // Department-scoped in the service/policy; review requires an
+            // authorized Department Head and a pending request.
+            Route::get('/removal-requests', [DepartmentTargetRemovalController::class, 'index'])->name('removal-requests.index');
+            Route::get('/removal-requests/{removalRequest}', [DepartmentTargetRemovalController::class, 'show'])->name('removal-requests.show');
+            Route::post('/removal-requests/{removalRequest}/approve', [DepartmentTargetRemovalController::class, 'approve'])->name('removal-requests.approve');
+            Route::post('/removal-requests/{removalRequest}/reject', [DepartmentTargetRemovalController::class, 'reject'])->name('removal-requests.reject');
+
             Route::get('/performance', [DepartmentPerformanceController::class, 'performance'])->name('performance.index');
             Route::get('/achievements', [DepartmentPerformanceController::class, 'achievements'])->name('achievements.index');
 
@@ -915,6 +980,12 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
             Route::get('/platform-status', AdminPlatformStatusController::class)->name('platform-status');
             Route::get('/performance-overview', AdminPerformanceOverviewController::class)->name('performance-overview');
             Route::get('/kpi-targets', AdminKpiTargetController::class)->name('kpi-targets');
+            Route::get('/kpi-targets/{target}', [AdminKpiTargetController::class, 'show'])
+                ->middleware('permission:targets.view')->whereNumber('target')->name('kpi-targets.show');
+            Route::post('/kpi-targets', [AdminKpiTargetController::class, 'store'])
+                ->middleware('permission:targets.create')->name('kpi-targets.store');
+            Route::put('/kpi-targets/{target}', [AdminKpiTargetController::class, 'update'])
+                ->middleware('permission:targets.update')->whereNumber('target')->name('kpi-targets.update');
 
             // My Targets — administrative review surface. Reads require
             // `targets.view`, decisions require `targets.update`; both sit inside

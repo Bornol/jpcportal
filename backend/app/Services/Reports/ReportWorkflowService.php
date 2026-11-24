@@ -12,6 +12,7 @@ use App\Models\ReportTimeline;
 use App\Models\Task;
 use App\Models\TaskAssignment;
 use App\Models\User;
+use App\Services\TaskManagement\TaskRequirementProgressService;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\UploadedFile;
@@ -81,7 +82,7 @@ class ReportWorkflowService
         // Verify task exists and is assigned
         $task = Task::findOrFail($data['task_id']);
 
-        return DB::transaction(function () use ($user, $data, $employeeId, $task, $file) {
+        $draft = DB::transaction(function () use ($user, $data, $employeeId, $task, $file) {
             // A draft is not a submission, so there is no submission timestamp
             // to judge lateness against yet — `submit()` decides this.
             $isLate = false;
@@ -137,6 +138,10 @@ class ReportWorkflowService
 
             return $report->load(['files', 'task', 'employee']);
         });
+
+        $this->assessDraftIfEvidence($draft);
+
+        return $draft;
     }
 
     /**
@@ -146,7 +151,7 @@ class ReportWorkflowService
     {
         $this->assertStatus($report, [ReportStatus::Draft], 'Cannot update a submitted or locked report.');
 
-        return DB::transaction(function () use ($user, $report, $data, $file) {
+        $updated = DB::transaction(function () use ($user, $report, $data, $file) {
             $task = $report->task;
             // Lateness is a property of the submission, so an edit to the draft
             // must not flip the flag — only `submit()`/`submitRevision()` do.
@@ -195,6 +200,10 @@ class ReportWorkflowService
 
             return $report->fresh(['files', 'task', 'employee']);
         });
+
+        $this->assessDraftIfEvidence($updated);
+
+        return $updated;
     }
 
     /**
@@ -204,7 +213,7 @@ class ReportWorkflowService
     {
         $this->assertStatus($report, [ReportStatus::Draft], 'Only draft reports can be submitted.');
 
-        return DB::transaction(function () use ($user, $report, $notes, $file) {
+        $submitted = DB::transaction(function () use ($user, $report, $notes, $file) {
             $task = $report->task;
             $submittedAt = Carbon::now();
             $isLate = $this->submittedLate($submittedAt, $report, $task);
@@ -270,6 +279,10 @@ class ReportWorkflowService
 
             return $report->fresh(['files', 'task', 'employee', 'versions']);
         });
+
+        $this->recalculateFromReport($submitted, 'report_submission');
+
+        return $submitted;
     }
 
     /**
@@ -350,7 +363,7 @@ class ReportWorkflowService
     {
         $this->assertStatus($report, [ReportStatus::RevisionRequired], 'Can only submit revision for reports marked as revision required.');
 
-        return DB::transaction(function () use ($user, $report, $data, $file) {
+        $resubmitted = DB::transaction(function () use ($user, $report, $data, $file) {
             $newVersionNumber = ($report->version ?? 1) + 1;
 
             $task = $report->task;
@@ -428,6 +441,10 @@ class ReportWorkflowService
 
             return $report->fresh(['files', 'task', 'employee', 'versions']);
         });
+
+        $this->recalculateFromReport($resubmitted, 'report_resubmission');
+
+        return $resubmitted;
     }
 
     /**
@@ -609,6 +626,39 @@ class ReportWorkflowService
     /**
      * Get timeline events for a report.
      */
+    /**
+     * Assess a draft save/upload that already contains inspectable evidence.
+     *
+     * Empty drafts (no text, no attachment) are skipped so saving a blank draft
+     * can never reset verified progress.
+     */
+    private function assessDraftIfEvidence(Report $report): void
+    {
+        $hasContent = trim((string) $report->content) !== '';
+        $hasFiles = $report->files()->exists();
+
+        if (! $hasContent && ! $hasFiles) {
+            return;
+        }
+
+        $this->recalculateFromReport($report, 'report_draft_save');
+    }
+
+    /**
+     * Recalculate evidence-based task progress from a submitted report.
+     *
+     * Failures are logged and swallowed so report submission/revision keeps
+     * working even when the AI provider is unavailable.
+     */
+    private function recalculateFromReport(Report $report, string $trigger): void
+    {
+        try {
+            app(TaskRequirementProgressService::class)->assessForReport($report, $trigger);
+        } catch (\Throwable $exception) {
+            report($exception);
+        }
+    }
+
     public function getTimeline(Report $report): Collection
     {
         return ReportTimeline::where('report_id', $report->id)

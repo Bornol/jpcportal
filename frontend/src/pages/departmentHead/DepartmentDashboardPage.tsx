@@ -46,27 +46,27 @@ export default function DepartmentDashboardPage() {
   return (
     <div className="p-6 space-y-8 max-w-7xl mx-auto">
       {/* Header */}
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 bg-gradient-to-r from-blue-900 to-indigo-800 p-6 rounded-2xl text-white shadow-md">
+      <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 bg-gradient-to-r from-[#0f2557] via-[#1b3a80] to-[#1e4ed8] p-6 rounded-2xl text-white shadow-md">
         <div>
           <div className="flex items-center gap-3">
-            <span className="bg-blue-600/60 text-xs px-2.5 py-1 rounded-full font-medium tracking-wide uppercase">
+            <span className="bg-[#2f6df6] text-xs px-2.5 py-1 rounded-full font-medium tracking-wide uppercase">
               {department.code}
             </span>
-            <span className="text-blue-200 text-sm">Academic Year: {department.academic_year}</span>
+            <span className="text-[#E5EEFF] text-sm">Academic Year: {department.academic_year}</span>
           </div>
-          <h1 className="text-3xl font-extrabold mt-1 tracking-tight">{department.name}</h1>
-          <p className="text-blue-100 text-sm mt-1">Department Head: <span className="font-semibold">{department.department_head}</span></p>
+          <h1 className="text-[#FFFFFF] text-3xl font-extrabold mt-1 tracking-tight">{department.name}</h1>
+          <p className="text-[#E5EEFF] text-sm mt-1">Department Head: <span className="font-semibold">{department.department_head}</span></p>
         </div>
         <div className="flex gap-3 flex-wrap">
           <Link
             to={PATHS.departmentHeadTaskCreate}
-            className="px-4 py-2.5 bg-blue-500 hover:bg-blue-600 text-white font-medium rounded-xl text-sm transition-all shadow-sm flex items-center gap-1.5"
+            className="px-4 py-2.5 bg-[#1e4ed8] hover:bg-[#1b45c0] text-white font-medium rounded-xl text-sm transition-all shadow-sm flex items-center gap-1.5"
           >
             <span>+</span> Assign Task
           </Link>
           <Link
             to={PATHS.departmentHeadReports}
-            className="px-4 py-2.5 bg-white/10 hover:bg-white/20 text-white font-medium rounded-xl text-sm backdrop-blur transition-all border border-white/20"
+            className="px-4 py-2.5 bg-[#16357a] hover:bg-[#1b3f8f] text-white font-medium rounded-xl text-sm transition-all border border-white/30"
           >
             Review Reports ({kpis.pending_reviews})
           </Link>

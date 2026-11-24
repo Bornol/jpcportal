@@ -148,6 +148,22 @@ class Task extends Model
     }
 
     /**
+     * Structured validation requirements the AI assesses submissions against.
+     */
+    public function requirements(): HasMany
+    {
+        return $this->hasMany(TaskRequirement::class)->orderBy('position');
+    }
+
+    /**
+     * Immutable AI assessment runs for this task.
+     */
+    public function progressAssessments(): HasMany
+    {
+        return $this->hasMany(TaskProgressAssessment::class);
+    }
+
+    /**
      * Comments attached to this task.
      */
     public function comments(): HasMany

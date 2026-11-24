@@ -13,8 +13,8 @@ use Tests\TestCase;
 /**
  * Phase 4 AI report summarize authorization tests.
  *
- * The summarize endpoint gates through AiReportPolicy and the
- * GenerateReportSummaryRequest requires the report_id field in the body.
+ * The summarize endpoint gates through AiReportPolicy; the report is
+ * identified by the route parameter.
  */
 class AiReportSummaryTest extends TestCase
 {
@@ -49,15 +49,16 @@ class AiReportSummaryTest extends TestCase
         $this->postJson('/api/v1/ai/reports/1/summarize', ['report_id' => 1])->assertUnauthorized();
     }
 
-    public function test_report_id_is_required(): void
+    public function test_report_is_identified_by_the_route_without_a_body_report_id(): void
     {
         $admin = $this->user('admin');
         $report = Report::factory()->create();
 
+        // The report is identified by the route parameter; a redundant
+        // report_id body field is no longer required.
         $this->actingAs($admin, 'sanctum')
             ->postJson("/api/v1/ai/reports/{$report->id}/summarize", [])
-            ->assertUnprocessable()
-            ->assertJsonValidationErrors('report_id');
+            ->assertOk();
     }
 
     public function test_admin_can_summarize_any_report(): void

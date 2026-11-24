@@ -37,6 +37,18 @@ class RepairTaskProgress extends Command
             ->orderBy('id')
             ->get();
 
+        // A submitted assignment means the employee handed in completed work.
+        // Older rows created before the submission fix may still be below 100%.
+        $submittedAssignments = TaskAssignment::withTrashed()
+            ->with('task')
+            ->where('status', 'submitted')
+            ->where(function ($query) {
+                $query->where('progress_percentage', '<', 100)
+                    ->orWhereNotNull('completed_at');
+            })
+            ->orderBy('id')
+            ->get();
+
         $completedTasks = Task::withTrashed()
             ->where('status', 'completed')
             ->whereNull('completed_at')
@@ -49,7 +61,26 @@ class RepairTaskProgress extends Command
             ->orderBy('id')
             ->get();
 
-        if ($assignments->isEmpty() && $completedTasks->isEmpty() && $reopenedTasks->isEmpty()) {
+        // Tasks whose header status no longer matches the assignments they own
+        // (for example a task left at `rejected` after the work was reopened).
+        // Tasks already covered by the passes above are excluded to avoid
+        // reporting the same row twice.
+        $handledTaskIds = $assignments->pluck('task_id')
+            ->merge($submittedAssignments->pluck('task_id'))
+            ->merge($completedTasks->pluck('id'))
+            ->merge($reopenedTasks->pluck('id'))
+            ->unique();
+
+        $staleTasks = Task::withTrashed()
+            ->with('assignments')
+            ->where('status', '!=', 'cancelled')
+            ->orderBy('id')
+            ->get()
+            ->reject(fn (Task $task) => $handledTaskIds->contains($task->id))
+            ->filter(fn (Task $task) => $taskService->getOverallTaskStatus($task) !== $task->status)
+            ->values();
+
+        if ($assignments->isEmpty() && $submittedAssignments->isEmpty() && $completedTasks->isEmpty() && $reopenedTasks->isEmpty() && $staleTasks->isEmpty()) {
             $this->info('No inconsistent task progress records found.');
 
             return self::SUCCESS;
@@ -74,6 +105,18 @@ class RepairTaskProgress extends Command
                 'completed_at_before' => optional($assignment->completed_at)->toIso8601String(),
                 'completed_at_after' => optional($assignment->completed_at)->toIso8601String()
                     ?? ($approvedAt !== null ? Carbon::parse($approvedAt)->toIso8601String() : now()->toIso8601String()),
+            ];
+        }
+
+        foreach ($submittedAssignments as $assignment) {
+            $rows[] = [
+                'type' => 'assignment_submitted',
+                'id' => $assignment->id,
+                'task_id' => $assignment->task_id,
+                'progress_before' => (float) $assignment->progress_percentage,
+                'progress_after' => 100,
+                'completed_at_before' => optional($assignment->completed_at)->toIso8601String(),
+                'completed_at_after' => null,
             ];
         }
 
@@ -103,14 +146,24 @@ class RepairTaskProgress extends Command
             ];
         }
 
+        foreach ($staleTasks as $task) {
+            $rows[] = [
+                'type' => 'task_status',
+                'id' => $task->id,
+                'task_code' => $task->task_code,
+                'status_before' => $task->status,
+                'status_after' => $taskService->getOverallTaskStatus($task),
+            ];
+        }
+
         $this->table(
             ['Type', 'ID', 'Task', 'Before', 'After'],
             collect($rows)->map(fn (array $row) => [
                 $row['type'],
                 $row['id'],
                 $row['task_code'] ?? $row['task_id'] ?? '—',
-                $row['progress_before'] ?? $row['completed_at_before'] ?? '—',
-                $row['progress_after'] ?? $row['completed_at_after'] ?? '—',
+                $row['progress_before'] ?? $row['status_before'] ?? $row['completed_at_before'] ?? '—',
+                $row['progress_after'] ?? $row['status_after'] ?? $row['completed_at_after'] ?? '—',
             ])->all(),
         );
 
@@ -123,7 +176,7 @@ class RepairTaskProgress extends Command
         $snapshotPath = 'repairs/task-progress-'.now()->format('Ymd-His').'.json';
         Storage::disk('local')->put($snapshotPath, json_encode($rows, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
 
-        DB::transaction(function () use ($assignments, $completedTasks, $reopenedTasks, $taskService) {
+        DB::transaction(function () use ($assignments, $submittedAssignments, $completedTasks, $reopenedTasks, $staleTasks, $taskService) {
             foreach ($assignments as $assignment) {
                 $approvedAt = TaskReview::query()
                     ->where('task_assignment_id', $assignment->id)
@@ -135,6 +188,17 @@ class RepairTaskProgress extends Command
                     'progress_percentage' => 100,
                     'completed_at' => $assignment->completed_at
                         ?? ($approvedAt !== null ? Carbon::parse($approvedAt) : now()),
+                ]);
+
+                if ($assignment->task !== null) {
+                    $taskService->syncAggregateStatus($assignment->task);
+                }
+            }
+
+            foreach ($submittedAssignments as $assignment) {
+                $assignment->update([
+                    'progress_percentage' => 100,
+                    'completed_at' => null,
                 ]);
 
                 if ($assignment->task !== null) {
@@ -155,9 +219,13 @@ class RepairTaskProgress extends Command
             foreach ($reopenedTasks as $task) {
                 $task->update(['completed_at' => null]);
             }
+
+            foreach ($staleTasks as $task) {
+                $taskService->syncAggregateStatus($task);
+            }
         });
 
-        $this->info("Repaired {$assignments->count()} assignment(s), {$completedTasks->count()} completed task date(s), and {$reopenedTasks->count()} reopened task date(s).");
+        $this->info("Repaired {$assignments->count()} approved assignment(s), {$submittedAssignments->count()} submitted assignment(s), {$completedTasks->count()} completed task date(s), {$reopenedTasks->count()} reopened task date(s), and {$staleTasks->count()} task status(es).");
         $this->info("Snapshot written to storage/app/{$snapshotPath}");
 
         return self::SUCCESS;

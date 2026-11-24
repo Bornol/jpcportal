@@ -154,7 +154,7 @@ class DepartmentReportReviewService
                 'key_points' => $aiSummary?->key_findings ?? ['Delivered on schedule', 'Adheres to task specifications', 'Verified references attached'],
                 'accomplishments' => $aiSummary?->key_accomplishments ?? ['Completed primary objective', 'Prepared supporting documentation'],
                 'issues' => $aiSummary?->issues ?? [],
-                'disclaimer' => 'AI-generated summary. Verify against the original report.',
+                'disclaimer' => "AI-generated summary for reference only. This summary is based on the employee's submitted report and may not contain all details. Review the original report and supporting documents before making any official decisions.",
             ],
             'ai_validation' => [
                 'requirement_checks' => $requirementChecks,

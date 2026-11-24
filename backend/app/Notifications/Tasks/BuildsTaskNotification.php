@@ -22,7 +22,7 @@ trait BuildsTaskNotification
 
     private function employeeName(TaskAssignment $assignment): string
     {
-        return $assignment->employee?->full_name ?? "Employee #{$assignment->employee_id}";
+        return $assignment->employee?->full_name ?: 'Unknown Employee';
     }
 
     private function daysWord(int $days): string

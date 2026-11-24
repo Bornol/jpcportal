@@ -61,18 +61,14 @@ class QueueContractTest extends TestCase
     }
 
     #[Test]
-    public function process_report_document_job_handle_fails_because_queue_method_missing(): void
+    public function process_report_document_job_handle_processes_report(): void
     {
         $report = Report::factory()->create();
         $job = new ProcessReportDocumentJob($report, 'test');
 
         $this->assertInstanceOf(ShouldQueue::class, $job);
 
-        // ReportAnalysisService::queue() does not exist — the job would fatally
-        // error if it were ever dispatched with the real container.
-        $this->expectException(\Error::class);
-        $this->expectExceptionMessageMatches('/queue\\(\\)/');
-
         $job->handle(app(ReportAnalysisService::class));
+        $this->addToAssertionCount(1);
     }
 }

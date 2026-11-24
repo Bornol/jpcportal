@@ -3,6 +3,7 @@ import { useParams, useNavigate } from 'react-router-dom'
 import { getDepartmentReport, reviewDepartmentReport } from '../../services/departmentHeadService'
 import type { DepartmentReportDetail } from '../../services/departmentHeadService'
 import { PATHS } from '../../routes/paths'
+import { AiReportSummaryDisclaimer } from '../../components/ai/AiReportSummaryDisclaimer'
 
 export default function DepartmentReportDetailPage() {
   const { reportId } = useParams()
@@ -164,7 +165,7 @@ export default function DepartmentReportDetailPage() {
                 </ul>
               </div>
             </div>
-            <p className="text-[11px] text-indigo-600 italic pt-2">ℹ️ {report.ai_summary.disclaimer}</p>
+            <AiReportSummaryDisclaimer className="mt-4" />
           </div>
 
           {/* Validation Checks */}

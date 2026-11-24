@@ -150,6 +150,65 @@ export interface TaskProgress {
   created_at: string | null
 }
 
+/** AI validation status for a single task requirement. */
+export type RequirementValidationStatus =
+  | 'not_started'
+  | 'partially_completed'
+  | 'completed'
+  | 'needs_revision'
+  | 'unable_to_verify'
+
+/** One requirement inside the latest AI progress assessment. */
+export interface RequirementAssessmentRow {
+  id: number
+  description: string
+  weight: number
+  status: RequirementValidationStatus | string
+  completion_ratio: number
+  contribution: number
+  evidence_reference: string | null
+  ai_explanation: string | null
+  confidence: number | null
+  validated_at: string | null
+}
+
+export interface AssessmentHistoryEntry {
+  id: number
+  status: string
+  previous_progress: number
+  calculated_progress: number
+  trigger: string
+  source: string
+  confidence: number | null
+  explanation: string | null
+  report_id: number | null
+  submission_id: number | null
+  reviewer_confirmation: string | null
+  assessed_at: string | null
+}
+
+/**
+ * Authoritative, server-calculated progress assessment.
+ * Employees can read it; they can never write the percentage.
+ */
+export interface AiProgressAssessment {
+  assignment_id: number
+  task_id: number
+  verified_progress: number
+  status: string
+  ai_explanation: string | null
+  confidence: number | null
+  last_assessed_at: string | null
+  next_steps: string[]
+  unsupported_claims: string[]
+  counts: Record<string, number>
+  requirements: RequirementAssessmentRow[]
+  history: AssessmentHistoryEntry[]
+  assessment_id: number | null
+  advisory_label: string
+  disclaimer: string
+}
+
 export interface TaskReview {
   id: number
   task_id: number

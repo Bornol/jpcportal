@@ -1,6 +1,7 @@
 import { apiRequest, downloadFile } from './api'
 import type { ApiResponse } from '../types/api'
 import type {
+  AiProgressAssessment,
   AssignTaskPayload,
   ReviewTaskPayload,
   SubmitTaskPayload,
@@ -123,6 +124,31 @@ export function getAssignmentProgress(
   assignmentId: number | string,
 ): Promise<ApiResponse<TaskProgress[]>> {
   return apiRequest<TaskProgress[]>(`${ASSIGNMENTS}/${assignmentId}/progress`)
+}
+
+/**
+ * GET /task-assignments/{assignment}/assessment
+ * Authoritative AI requirement assessment (read-only for employees).
+ */
+export function getAssignmentAssessment(
+  assignmentId: number | string,
+): Promise<ApiResponse<AiProgressAssessment>> {
+  return apiRequest<AiProgressAssessment>(`${ASSIGNMENTS}/${assignmentId}/assessment`)
+}
+
+/**
+ * POST /task-assignments/{assignment}/assessment/{assessment}/review
+ * Reviewer confirmation/rejection of an AI assessment.
+ */
+export function reviewAssignmentAssessment(
+  assignmentId: number | string,
+  assessmentId: number | string,
+  payload: { decision: 'confirmed' | 'rejected' | 'revision_required'; notes?: string | null },
+): Promise<ApiResponse<unknown>> {
+  return apiRequest(`${ASSIGNMENTS}/${assignmentId}/assessment/${assessmentId}/review`, {
+    method: 'POST',
+    body: payload,
+  })
 }
 
 /** GET /task-assignments/{assignment}/reviews */

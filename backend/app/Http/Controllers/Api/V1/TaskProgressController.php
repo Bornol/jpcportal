@@ -7,6 +7,9 @@ use App\Http\Requests\TaskManagement\UpdateTaskProgressRequest;
 use App\Http\Resources\Api\V1\TaskManagement\TaskProgressResource;
 use App\Models\TaskAssignment;
 use App\Services\TaskManagement\TaskProgressService;
+
+// `TaskProgressService` remains the read/service layer for history; the write
+// path is intentionally not invoked from HTTP requests.
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
 
@@ -16,14 +19,21 @@ class TaskProgressController extends Controller
         protected TaskProgressService $service,
     ) {}
 
-    public function store(UpdateTaskProgressRequest $request, TaskAssignment $assignment, TaskProgressService $service): JsonResponse
+    /**
+     * Manual progress updates are permanently disabled.
+     *
+     * Progress is calculated by the backend from validated requirements and
+     * submitted evidence. The route is kept so older clients receive an
+     * explicit, auditable rejection instead of silently writing a percentage.
+     */
+    public function store(UpdateTaskProgressRequest $request, TaskAssignment $assignment): JsonResponse
     {
         $this->authorize('progress', $assignment);
 
-        $employee = $request->user()->employee;
-        $progress = $service->updateProgress($assignment, (float) $request->input('percentage'), $request->input('comment'), $employee);
-
-        return ApiResponse::success('Progress updated successfully', new TaskProgressResource($progress));
+        return ApiResponse::validationError(
+            'Progress is calculated automatically from validated requirements and submitted evidence; manual updates are not allowed.',
+            ['percentage' => ['Manual progress updates are disabled.']],
+        );
     }
 
     public function index(TaskAssignment $assignment): JsonResponse

@@ -62,6 +62,7 @@ class EmployeeReportSummaryService
         } catch (Throwable $e) {
             Log::warning('Employee report AI summary generation failed', [
                 'report_id' => $report->id,
+                'provider' => $this->provider->name(),
                 'error' => $e->getMessage(),
             ]);
 
@@ -303,8 +304,9 @@ PROMPT;
     {
         $analysis = $this->createAnalysis($report, $provider, $model, 'completed');
 
-        $summary = new AiSummary;
-        $summary->report_id = $report->id;
+        // One summary row per report: regenerating refreshes the existing
+        // record instead of stacking duplicate summaries.
+        $summary = AiSummary::firstOrNew(['report_id' => $report->id]);
         $summary->ai_analysis_id = $analysis->id;
         $summary->forceFill([
             'summary' => json_encode($payload, JSON_UNESCAPED_UNICODE),
@@ -317,6 +319,11 @@ PROMPT;
             'action_items' => $payload['next_steps'] ?? [],
             'generated_at' => now(),
         ])->save();
+
+        // Remove any legacy duplicate summary rows for this report.
+        AiSummary::where('report_id', $report->id)
+            ->where('id', '!=', $summary->id)
+            ->delete();
 
         $report->forceFill([
             'ai_summary' => json_encode($payload, JSON_UNESCAPED_UNICODE),
@@ -335,6 +342,9 @@ PROMPT;
     {
         $analysis = $this->createAnalysis($report, $this->provider->name(), config('ai_reports.ai.model') ?? config('ai.model'), $status === 'failed' ? 'failed' : 'completed', $reason);
         $lang = $this->normalizeLanguage($language);
+        $humanMessage = $status === 'unavailable'
+            ? $this->t($lang, 'unavailable')
+            : $this->t($lang, 'failed');
 
         $report->forceFill([
             'ai_summary_status' => $status,
@@ -348,11 +358,9 @@ PROMPT;
             'challenges' => [],
             'recommendations' => [],
             'next_steps' => [],
-            'message' => $status === 'unavailable'
-                ? $this->t($lang, 'unavailable')
-                : $this->t($lang, 'failed'),
+            'message' => $humanMessage,
             'disclaimer' => $this->t($lang, 'advisory'),
-        ], false, $reason);
+        ], false, $humanMessage, $this->safeErrorDetail($reason));
     }
 
     private function createAnalysis(Report $report, string $provider, ?string $model, string $status, ?string $error = null): AiAnalysis
@@ -364,7 +372,7 @@ PROMPT;
             'analysis_type' => 'employee_report_summary',
             'provider' => $provider,
             'model' => $model,
-            'analysis_version' => (string) config('ai_reports.analysis.analysis_version', 'employee-v1'),
+            'analysis_version' => (string) config('ai_reports.ai.analysis_version', 'employee-v1'),
         ]);
         $analysis->forceFill([
             'status' => $status,
@@ -381,7 +389,7 @@ PROMPT;
      * @param  array<string, mixed>|null  $payload
      * @return array<string, mixed>
      */
-    private function result(Report $report, string $status, ?array $payload, bool $regenerated = false, ?string $message = null): array
+    private function result(Report $report, string $status, ?array $payload, bool $regenerated = false, ?string $message = null, ?string $details = null): array
     {
         return [
             'report_id' => $report->id,
@@ -390,6 +398,7 @@ PROMPT;
             'summary' => $payload,
             'regenerated' => $regenerated,
             'message' => $message,
+            'details' => $details,
         ];
     }
 
@@ -416,10 +425,44 @@ PROMPT;
         $name = class_basename($e);
         $message = strtolower($e->getMessage());
 
-        return str_contains($name, 'Configuration')
-            || str_contains($message, 'not configured')
-            || str_contains($message, 'api key')
-            || str_contains($message, 'missing');
+        if (str_contains($name, 'Configuration')) {
+            return true;
+        }
+
+        foreach ([
+            'not configured',
+            'api key',
+            'timed out',
+            'timeout',
+            'connection',
+            'could not resolve',
+            'curl',
+            'rate limit',
+            'http 429',
+            'http 500',
+            'http 502',
+            'http 503',
+            'http 504',
+            'temporarily unavailable',
+        ] as $fragment) {
+            if (str_contains($message, $fragment)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** Strip credential-like fragments before surfacing an error to the UI. */
+    private function safeErrorDetail(string $message): string
+    {
+        $sanitized = preg_replace(
+            '/(api[_-]?key|authorization|bearer|token)\s*[:=]\s*\S+/i',
+            '$1=***',
+            $message,
+        ) ?? $message;
+
+        return mb_substr(trim($sanitized), 0, 400);
     }
 
     private function resolveLanguage(Report $report): string
@@ -476,19 +519,19 @@ PROMPT;
                 'taglish' => 'I-review ang submitted report at magbigay ng follow-up guidance kung kailangan.',
             ],
             'disclaimer' => [
-                'english' => 'AI-generated summary based on the submitted report. Verify against the original report before making official decisions.',
+                'english' => "AI-generated summary for reference only. This summary is based on the employee's submitted report and may not contain all details. Review the original report and supporting documents before making any official decisions.",
                 'filipino' => 'AI-generated na buod batay sa isinumiteng report. I-verify ito laban sa orihinal na report bago gumawa ng opisyal na desisyon.',
                 'taglish' => 'AI-generated summary batay sa submitted report. I-verify ito laban sa original report bago gumawa ng official decisions.',
             ],
             'unavailable' => [
-                'english' => 'AI summary is unavailable because no AI provider is configured.',
-                'filipino' => 'Hindi available ang AI summary dahil walang naka-configure na AI provider.',
-                'taglish' => 'Hindi available ang AI summary dahil walang configured na AI provider.',
+                'english' => 'AI summary is temporarily unavailable because the configured AI provider could not be reached. Your report was saved successfully. Please try again.',
+                'filipino' => 'Pansamantalang hindi available ang AI summary dahil hindi maabot ang naka-configure na AI provider. Matagumpay pa ring na-save ang iyong report. Pakisubukang muli.',
+                'taglish' => 'Temporarily unavailable ang AI summary dahil hindi ma-reach ang configured AI provider. Successfully saved pa rin ang report mo. Try again later.',
             ],
             'failed' => [
-                'english' => 'AI summary could not be generated at this time. You can try generating it again later.',
-                'filipino' => 'Hindi magawa ang AI summary sa ngayon. Maaari mong subukang muli mamaya.',
-                'taglish' => 'Hindi ma-generate ang AI summary ngayon. Puwede mong subukan ulit mamaya.',
+                'english' => 'AI summary could not be generated because the AI provider rejected the request. Your report was saved successfully. Check the AI provider settings and try again.',
+                'filipino' => 'Hindi magawa ang AI summary dahil tinanggihan ng AI provider ang kahilingan. Matagumpay pa ring na-save ang iyong report. Suriin ang AI provider settings at subukang muli.',
+                'taglish' => 'Hindi na-generate ang AI summary dahil ni-reject ng AI provider ang request. Successfully saved pa rin ang report mo. Check the AI provider settings then try again.',
             ],
             'advisory' => [
                 'english' => 'AI-generated summary is advisory and only appears when available.',

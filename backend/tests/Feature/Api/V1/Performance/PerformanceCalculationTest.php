@@ -9,12 +9,14 @@ use App\Models\Employee;
 use App\Models\EmployeeBadge;
 use App\Models\EmployeePerformanceRecord;
 use App\Models\EmployeeTarget;
+use App\Models\EmployeeTargetBreakdown;
 use App\Models\PerformancePeriod;
 use App\Models\Position;
 use App\Models\Report;
 use App\Models\Role;
 use App\Models\Task;
 use App\Models\TaskAssignment;
+use App\Models\TaskSubmission;
 use App\Models\User;
 use App\Services\Performance\PerformanceSnapshotService;
 use Database\Seeders\BadgeSeeder;
@@ -416,6 +418,226 @@ class PerformanceCalculationTest extends TestCase
             ->assertJsonPath('data.productivity_score', 0)
             ->assertJsonPath('data.has_activity', false)
             ->assertJsonCount(0, 'data.badges');
+    }
+
+    /**
+     * A stored snapshot that predates real task progress must be refreshed on
+     * the next read, while leaving every other historical record untouched.
+     */
+    public function test_my_performance_refreshes_a_stale_snapshot_after_task_evidence_changes(): void
+    {
+        $due = Carbon::create(2026, 8, 20, 17, 0, 0);
+
+        $task = Task::create([
+            'annual_plan_id' => $this->annualPlan->id,
+            'department_id' => $this->department->id,
+            'created_by' => $this->admin->id,
+            'title' => 'Prepare examination materials',
+            'due_date' => $due,
+            'status' => 'in_progress',
+        ]);
+
+        $assignment = TaskAssignment::create([
+            'task_id' => $task->id,
+            'employee_id' => $this->employee->id,
+            'assigned_by' => $this->admin->id,
+            'assigned_at' => Carbon::create(2026, 8, 1),
+            'due_date' => $due,
+            'status' => 'in_progress',
+            'progress_percentage' => 0,
+        ]);
+
+        $snapshotService = app(PerformanceSnapshotService::class);
+        $stale = $snapshotService->calculateEmployeePerformance($this->employee, $this->period);
+        $this->assertEquals(0.00, (float) $stale->completion_rate);
+
+        // The employee genuinely submits and the reviewer approves afterwards.
+        TaskSubmission::create([
+            'task_id' => $task->id,
+            'task_assignment_id' => $assignment->id,
+            'submitted_by' => $this->employeeUser->id,
+            'method' => 'upload',
+            'version' => 1,
+            'submitted_at' => Carbon::create(2026, 8, 18, 9, 0, 0),
+        ]);
+
+        $assignment->update([
+            'status' => 'completed',
+            'progress_percentage' => 100,
+            'completed_at' => Carbon::create(2026, 8, 19, 10, 0, 0),
+        ]);
+        $task->update([
+            'status' => 'completed',
+            'completed_at' => Carbon::create(2026, 8, 19, 10, 0, 0),
+        ]);
+
+        Sanctum::actingAs($this->employeeUser);
+        $this->getJson('/api/v1/performance/me?year=2026&month=8')
+            ->assertOk()
+            ->assertJsonPath('data.kpis.task_completion_rate', 100)
+            ->assertJsonPath('data.kpis.on_time_submission_rate', 100)
+            // 100*0.30 + 0*0.20 + 100*0.20 + 0*0.15 + 0*0.15 = 50
+            ->assertJsonPath('data.productivity_score', 50);
+    }
+
+    /**
+     * progress_percentage = 100 while the assignment is still `submitted` is
+     * not proof of completion; only completed/approved assignments count.
+     */
+    public function test_full_progress_but_unapproved_task_is_not_counted_as_completed(): void
+    {
+        $due = Carbon::create(2026, 8, 20, 17, 0, 0);
+
+        $task = Task::create([
+            'annual_plan_id' => $this->annualPlan->id,
+            'department_id' => $this->department->id,
+            'created_by' => $this->admin->id,
+            'title' => 'Submitted but not approved',
+            'due_date' => $due,
+            'status' => 'submitted',
+        ]);
+
+        TaskAssignment::create([
+            'task_id' => $task->id,
+            'employee_id' => $this->employee->id,
+            'assigned_by' => $this->admin->id,
+            'assigned_at' => Carbon::create(2026, 8, 1),
+            'due_date' => $due,
+            'status' => 'submitted',
+            'progress_percentage' => 100,
+            'completed_at' => null,
+        ]);
+
+        $record = app(PerformanceSnapshotService::class)
+            ->calculateEmployeePerformance($this->employee, $this->period);
+
+        $this->assertEquals(0.00, (float) $record->completion_rate);
+        $this->assertEquals(1, (int) $record->metadata['total_tasks']);
+        $this->assertEquals(0, (int) $record->metadata['completed_tasks']);
+    }
+
+    /**
+     * On-time is derived from the real submission timestamp against the
+     * effective deadline, so a late submission is not counted as on time.
+     */
+    public function test_on_time_rate_uses_actual_submission_timestamps(): void
+    {
+        foreach ([['on-time', Carbon::create(2026, 8, 18, 9)], ['late', Carbon::create(2026, 8, 25, 9)]] as [$label, $submittedAt]) {
+            $due = Carbon::create(2026, 8, 20, 17, 0, 0);
+
+            $task = Task::create([
+                'annual_plan_id' => $this->annualPlan->id,
+                'department_id' => $this->department->id,
+                'created_by' => $this->admin->id,
+                'title' => "Task {$label}",
+                'due_date' => $due,
+            ]);
+
+            $assignment = TaskAssignment::create([
+                'task_id' => $task->id,
+                'employee_id' => $this->employee->id,
+                'assigned_by' => $this->admin->id,
+                'assigned_at' => Carbon::create(2026, 8, 1),
+                'due_date' => $due,
+                'status' => 'submitted',
+                'progress_percentage' => 100,
+            ]);
+
+            TaskSubmission::create([
+                'task_id' => $task->id,
+                'task_assignment_id' => $assignment->id,
+                'submitted_by' => $this->employeeUser->id,
+                'method' => 'upload',
+                'version' => 1,
+                'submitted_at' => $submittedAt,
+            ]);
+        }
+
+        $record = app(PerformanceSnapshotService::class)
+            ->calculateEmployeePerformance($this->employee, $this->period);
+
+        $this->assertEquals(50.00, (float) $record->on_time_rate);
+        $this->assertEquals(1, (int) $record->metadata['on_time_reports']);
+        $this->assertEquals(1, (int) $record->metadata['late_reports']);
+    }
+
+    /**
+     * Only reports explicitly approved count; pending and rejected reports do
+     * not contribute to the approval rate.
+     */
+    public function test_approval_rate_excludes_pending_and_rejected_reports(): void
+    {
+        $cases = [
+            ['approved', 'approved_at', Carbon::create(2026, 8, 12)],
+            ['rejected', 'rejected_at', Carbon::create(2026, 8, 12)],
+            ['submitted', null, null],
+        ];
+
+        foreach ($cases as [$status, $timestampColumn, $timestamp]) {
+            $task = Task::create([
+                'annual_plan_id' => $this->annualPlan->id,
+                'department_id' => $this->department->id,
+                'created_by' => $this->admin->id,
+                'title' => "Report task {$status}",
+                'due_date' => Carbon::create(2026, 8, 20),
+            ]);
+
+            Report::create(array_filter([
+                'task_id' => $task->id,
+                'employee_id' => $this->employee->id,
+                'title' => "Report {$status}",
+                'content' => 'Content',
+                'status' => $status,
+                'version' => 1,
+                'submitted_at' => Carbon::create(2026, 8, 10),
+                'approved_at' => $timestampColumn === 'approved_at' ? $timestamp : null,
+                'rejected_at' => $timestampColumn === 'rejected_at' ? $timestamp : null,
+            ]));
+        }
+
+        $record = app(PerformanceSnapshotService::class)
+            ->calculateEmployeePerformance($this->employee, $this->period);
+
+        $this->assertEquals(50.00, (float) $record->approval_rate);
+        $this->assertEquals(1, (int) $record->metadata['approved_reports']);
+        $this->assertEquals(2, (int) $record->metadata['reviewed_reports']);
+    }
+
+    /**
+     * Target achievement mirrors canonical target progress: sub-target
+     * weighted progress, never "one completed task = one completed KPI".
+     */
+    public function test_target_achievement_uses_weighted_sub_target_progress(): void
+    {
+        $target = EmployeeTarget::create([
+            'annual_plan_id' => $this->annualPlan->id,
+            'employee_id' => $this->employee->id,
+            'title' => 'KPI with sub-targets',
+            'target_value' => 100.00,
+            'status' => 'in_progress',
+            'created_at' => Carbon::create(2026, 8, 1),
+        ]);
+
+        EmployeeTargetBreakdown::create([
+            'employee_target_id' => $target->id,
+            'title' => 'Sub-target A',
+            'target_value' => 3,
+            'progress' => 100,
+            'status' => 'completed',
+        ]);
+        EmployeeTargetBreakdown::create([
+            'employee_target_id' => $target->id,
+            'title' => 'Sub-target B',
+            'target_value' => 1,
+            'progress' => 0,
+            'status' => 'in_progress',
+        ]);
+
+        $record = app(PerformanceSnapshotService::class)
+            ->calculateEmployeePerformance($this->employee, $this->period);
+
+        // (100*3 + 0*1) / 4 = 75%
+        $this->assertEquals(75.00, (float) $record->target_achievement_rate);
     }
 
     private function seedPerformanceRecord(

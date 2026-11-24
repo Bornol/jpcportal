@@ -24,6 +24,8 @@ export interface ChartDatum {
   label: string
   value: number
   percent?: number
+  /** Optional semantic slice colour; falls back to the shared palette. */
+  colour?: string
 }
 
 /* ------------------------------------------------------------------ */
@@ -54,6 +56,10 @@ function arcPath(cx: number, cy: number, rOuter: number, rInner: number, start: 
  * Category donut. `mutuallyExclusive` must be false when the source buckets
  * overlap (for example a "submitted" bucket that already contains "approved"),
  * because the slices would then not add up to the total.
+ *
+ * Every legend row is rendered even when its value is zero so the reader never
+ * has to guess which categories exist. `layout="stacked"` puts the legend under
+ * the chart, which keeps labels readable inside narrow dashboard panels.
  */
 export function DonutChart({
   data,
@@ -61,12 +67,17 @@ export function DonutChart({
   centreValue,
   mutuallyExclusive = true,
   emptyMessage = 'No data for this period.',
+  layout = 'inline',
+  showZeroValues = false,
 }: {
   data: ChartDatum[]
   centreLabel?: string
   centreValue?: string | number
   mutuallyExclusive?: boolean
   emptyMessage?: string
+  layout?: 'inline' | 'stacked'
+  /** Render legend rows for categories whose value is 0. */
+  showZeroValues?: boolean
 }) {
   const total = data.reduce((sum, d) => sum + d.value, 0)
 
@@ -76,60 +87,97 @@ export function DonutChart({
 
   const cx = 110
   const cy = 110
-  const rOuter = 92
-  const rInner = 58
+  const rOuter = 88
+  const rInner = 56
+  const stacked = layout === 'stacked'
 
-  const slices = data
-    .filter((d) => d.value > 0)
-    .reduce<{
-      cursor: number
-      items: Array<(typeof data)[number] & { path: string; colour: string }>
-    }>(
-      (acc, d, index) => {
-        const sweep = (d.value / total) * 360
-        acc.items.push({
-          ...d,
-          path: arcPath(cx, cy, rOuter, rInner, acc.cursor, acc.cursor + sweep),
-          colour: CHART_COLOURS[index % CHART_COLOURS.length],
-        })
+  const entries = data.map((datum, index) => ({
+    ...datum,
+    colour: datum.colour ?? CHART_COLOURS[index % CHART_COLOURS.length],
+    percent: (datum.value / total) * 100,
+  }))
 
-        return { cursor: acc.cursor + sweep, items: acc.items }
-      },
-      { cursor: 0, items: [] },
-    ).items
+  const legendEntries = showZeroValues ? entries : entries.filter((entry) => entry.value > 0)
+
+  // Paths are only drawn for non-empty slices, but the legend below always
+  // lists every entry (including 0) so the breakdown stays complete.
+  let cursor = 0
+  const arcs = entries
+    .filter((entry) => entry.value > 0)
+    .map((entry) => {
+      // A single category fills the whole ring; a 360° arc collapses to a
+      // zero-length path, so stop a hair short and let the round cap close it.
+      const sweep = entry.value === total ? 359.999 : (entry.value / total) * 360
+      const path = arcPath(cx, cy, rOuter, rInner, cursor, cursor + sweep)
+      cursor += sweep
+      return { ...entry, path }
+    })
 
   return (
-    <div className="flex flex-col sm:flex-row items-center gap-6">
-      <svg viewBox="0 0 220 220" className="w-44 h-44 shrink-0" role="img" aria-label="Category distribution">
-        {slices.map((slice) => (
-          <path key={slice.key} d={slice.path} fill={slice.colour} />
-        ))}
-        <text x={cx} y={cy - 4} textAnchor="middle" className="fill-slate-900" style={{ fontSize: 26, fontWeight: 800 }}>
-          {centreValue ?? total}
-        </text>
-        <text x={cx} y={cy + 16} textAnchor="middle" className="fill-slate-500" style={{ fontSize: 11 }}>
-          {centreLabel ?? 'total'}
-        </text>
-      </svg>
-      <ul className="space-y-1.5 w-full">
-        {slices.map((slice) => (
-          <li key={slice.key} className="flex items-center justify-between gap-3 text-xs">
-            <span className="flex items-center gap-2 min-w-0">
-              <span className="w-2.5 h-2.5 rounded-sm shrink-0" style={{ background: slice.colour }} />
-              <span className="truncate text-slate-700">{slice.label}</span>
+    <div className={stacked ? 'flex flex-col gap-5' : 'flex flex-col sm:flex-row sm:items-center gap-6'}>
+      <div
+        className={
+          stacked
+            ? 'mx-auto w-full max-w-[210px]'
+            : 'mx-auto h-40 w-40 shrink-0 sm:mx-0 sm:h-44 sm:w-44'
+        }
+      >
+        <svg
+          viewBox="0 0 220 220"
+          className="h-full w-full"
+          role="img"
+          aria-label={`${centreLabel ?? 'Category'} distribution`}
+        >
+          {arcs.map((slice) => (
+            <path
+              key={slice.key}
+              d={slice.path}
+              fill={slice.colour}
+              stroke="#ffffff"
+              strokeWidth={2}
+              strokeLinejoin="round"
+            >
+              <title>{`${slice.label}: ${slice.value} (${slice.percent.toFixed(1)}%)`}</title>
+            </path>
+          ))}
+          <text
+            x={cx}
+            y={cy - 4}
+            textAnchor="middle"
+            className="fill-slate-900"
+            style={{ fontSize: 26, fontWeight: 800 }}
+          >
+            {centreValue ?? total}
+          </text>
+          <text x={cx} y={cy + 16} textAnchor="middle" className="fill-slate-500" style={{ fontSize: 11 }}>
+            {centreLabel ?? 'total'}
+          </text>
+        </svg>
+      </div>
+      <ul className="w-full min-w-0 space-y-1.5">
+        {legendEntries.map((entry) => (
+          <li
+            key={entry.key}
+            className="flex items-center justify-between gap-3 rounded-lg px-1.5 py-1 text-xs"
+            title={`${entry.label}: ${entry.value} (${entry.percent.toFixed(1)}%)`}
+          >
+            <span className="flex min-w-0 items-center gap-2.5">
+              <span
+                className="h-2.5 w-2.5 shrink-0 rounded-full ring-2 ring-white"
+                style={{ background: entry.colour }}
+                aria-hidden="true"
+              />
+              <span className="font-medium leading-snug break-words text-slate-700">{entry.label}</span>
             </span>
-            <span className="font-bold tabular-nums text-slate-900 shrink-0">
-              {slice.value}
-              <span className="text-slate-400 font-normal">
-                {' '}
-                ({((slice.value / total) * 100).toFixed(1)}%)
-              </span>
+            <span className="shrink-0 text-right tabular-nums">
+              <span className="font-bold text-slate-900">{entry.value}</span>
+              <span className="ml-1 text-[11px] font-semibold text-slate-500">({entry.percent.toFixed(1)}%)</span>
             </span>
           </li>
         ))}
       </ul>
       {!mutuallyExclusive ? (
-        <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 w-full">
+        <p className="w-full rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-800">
           These categories overlap, so the slices do not represent a share of a single total.
         </p>
       ) : null}

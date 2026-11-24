@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { clampPercent, deadlineLabel, decisionLabel, daysUntil, priorityLabel, statusLabel } from './task'
+import {
+  assignmentLabel,
+  clampPercent,
+  deadlineLabel,
+  decisionLabel,
+  daysUntil,
+  priorityLabel,
+  statusLabel,
+} from './task'
 
 function inDays(offset: number): string {
   const date = new Date()
@@ -31,6 +39,25 @@ describe('deadlineLabel', () => {
 describe('daysUntil', () => {
   it('returns null for invalid input', () => {
     expect(daysUntil('not-a-date')).toBeNull()
+  })
+})
+
+describe('assignmentLabel', () => {
+  it('uses the composed full name returned by the API', () => {
+    expect(
+      assignmentLabel({ employee: { name: 'Ana Reyes Dela Cruz Jr.' } }),
+    ).toBe('Ana Reyes Dela Cruz Jr.')
+  })
+
+  it('trims surrounding whitespace', () => {
+    expect(assignmentLabel({ employee: { name: '  Ben Santos  ' } })).toBe('Ben Santos')
+  })
+
+  it('never exposes the database id when the employee is missing', () => {
+    expect(assignmentLabel({ employee: null })).toBe('Unknown Employee')
+    expect(assignmentLabel({})).toBe('Unknown Employee')
+    expect(assignmentLabel({ employee: { name: null } })).toBe('Unknown Employee')
+    expect(assignmentLabel({ employee: { name: '   ' } })).toBe('Unknown Employee')
   })
 })
 

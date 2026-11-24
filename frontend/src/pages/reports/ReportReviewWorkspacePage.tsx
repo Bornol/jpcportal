@@ -13,6 +13,7 @@ import { ReportTimelineView } from '../../components/reports/ReportTimelineView'
 import { ReviewerCommentSection } from '../../components/reports/ReviewerCommentSection'
 import { VersionComparisonModal } from '../../components/reports/VersionComparisonModal'
 import { ReportReviewActionModal, type ReviewActionType } from '../../components/reports/ReportReviewActionModal'
+import { AiReportSummaryDisclaimer } from '../../components/ai/AiReportSummaryDisclaimer'
 
 
 const STATUS_BADGES: Record<ReportWorkflowStatus, { bg: string; text: string; label: string }> = {
@@ -413,6 +414,7 @@ export const ReportReviewWorkspacePage: React.FC = () => {
               <p className="text-sm text-gray-700 leading-relaxed bg-gray-50 p-4 rounded-xl border border-gray-100">
                 {aiSummary.summary_text || aiSummary.executive_summary || 'Summary compiled from submission.'}
               </p>
+              <AiReportSummaryDisclaimer className="mt-3" />
             </div>
           )}
 

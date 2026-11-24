@@ -3,11 +3,15 @@
 namespace App\Services\Admin;
 
 use App\Models\AcademicYear;
+use App\Models\AnnualPlan;
 use App\Models\Department;
+use App\Models\DepartmentHead;
 use App\Models\EmployeeTarget;
+use App\Models\User;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
+use Illuminate\Validation\ValidationException;
 
 /**
  * Admin "KPI & Targets" data source.
@@ -40,24 +44,30 @@ class AdminKpiTargetService
     /**
      * Aggregate counters shown above the table.
      *
-     * The status filter is intentionally dropped here: the cards must always
-     * show the full distribution for the current scope, otherwise selecting
-     * "Missed" would hide every other bucket and make the panel misleading.
+     * Every toolbar filter — including `status` — is applied here, so the
+     * cards, donut and table always describe the same result set. When a
+     * single status is selected the matching card shows the filtered total and
+     * the other buckets read zero.
      *
      * @param  array<string, mixed>  $filters
      * @return array<string, mixed>
      */
     public function summary(array $filters): array
     {
-        unset($filters['status'], $filters['per_page'], $filters['page']);
+        unset($filters['per_page'], $filters['page']);
 
         $rows = $this->buildQuery($filters)
-            ->with(['employee.department:id,name', 'tasks:id,employee_target_id,status'])
+            ->with([
+                'employee.department:id,name',
+                'tasks:id,employee_target_id,status',
+                'annualPlan:id,academic_year_id',
+                'annualPlan.academicYear:id,name',
+            ])
             ->get()
             ->map(fn (EmployeeTarget $target) => $this->decorate($target));
 
         $completed = $rows->where('derived_status', self::STATUS_COMPLETED)->count();
-        $inProgress = $rows->whereIn('derived_status', [self::STATUS_IN_PROGRESS, self::STATUS_ACTIVE])->count();
+        $inProgress = $rows->where('derived_status', self::STATUS_IN_PROGRESS)->count();
         $missed = $rows->where('derived_status', self::STATUS_MISSED)->count();
 
         return [
@@ -107,10 +117,68 @@ class AdminKpiTargetService
                 'employee.department:id,name',
                 'tasks:id,employee_target_id,status',
                 'annualPlan:id,academic_year_id',
+                'annualPlan.academicYear:id,name',
             ])
             ->orderByDesc('id')
             ->paginate($perPage)
             ->through(fn (EmployeeTarget $target) => $this->decorate($target));
+    }
+
+    /**
+     * Paginated KPI/target rows for one department.
+     *
+     * The register row shape is shared with the Admin KPI Target Register so
+     * Department Heads see the exact same Admin-created records; only the
+     * department scope differs. The department filter is forced here and can
+     * never be widened by a request parameter.
+     *
+     * @param  array<string, mixed>  $filters
+     */
+    public function paginateForDepartment(int $departmentId, array $filters = []): LengthAwarePaginator
+    {
+        $filters['department_id'] = $departmentId;
+        $perPage = min((int) ($filters['per_page'] ?? 15), 100);
+
+        return $this->buildQuery($filters)
+            ->with([
+                'employee:id,first_name,last_name,employee_number,department_id',
+                'employee.department:id,name',
+                'tasks:id,employee_target_id,status',
+                'annualPlan:id,academic_year_id',
+                'annualPlan.academicYear:id,name',
+            ])
+            ->orderByDesc('id')
+            ->paginate($perPage)
+            ->through(fn (EmployeeTarget $target) => $this->decorate($target));
+    }
+
+    /**
+     * Summary cards for one department, using the same filters as the register.
+     *
+     * @param  array<string, mixed>  $filters
+     * @return array<string, mixed>
+     */
+    public function summaryForDepartment(int $departmentId, array $filters = []): array
+    {
+        $filters['department_id'] = $departmentId;
+
+        return $this->summary($filters);
+    }
+
+    /**
+     * A single Admin-created target, only when it belongs to the department.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function detailForDepartment(int $departmentId, int $id): ?array
+    {
+        $detail = $this->detail($id);
+
+        if ($detail === null || (int) ($detail['department_id'] ?? 0) !== $departmentId) {
+            return null;
+        }
+
+        return $detail;
     }
 
     /**
@@ -125,12 +193,98 @@ class AdminKpiTargetService
                 ->map(fn (Department $department) => ['id' => $department->id, 'name' => $department->name])->all(),
             'academic_years' => AcademicYear::query()->orderByDesc('start_date')->get(['id', 'name', 'status'])
                 ->map(fn (AcademicYear $year) => ['id' => $year->id, 'name' => $year->name, 'status' => $year->status])->all(),
+            // Current department-head assignments. `id` is the head's employee
+            // id because an `employee_targets` row is anchored to an employee.
+            'department_heads' => DepartmentHead::query()
+                ->current()
+                ->with([
+                    'employee:id,first_name,middle_name,last_name,suffix,employee_number,department_id',
+                    'department:id,name',
+                ])
+                ->get()
+                ->filter(fn (DepartmentHead $head) => $head->employee !== null)
+                ->map(fn (DepartmentHead $head) => [
+                    'id' => $head->employee_id,
+                    'employee_id' => $head->employee_id,
+                    'name' => $head->employee->full_name,
+                    'employee_number' => $head->employee->employee_number,
+                    'department_id' => $head->department_id,
+                    'department_name' => $head->department?->name,
+                ])
+                ->values()
+                ->all(),
             'statuses' => [
                 ['value' => self::STATUS_COMPLETED, 'label' => 'Completed'],
                 ['value' => self::STATUS_IN_PROGRESS, 'label' => 'In Progress'],
                 ['value' => self::STATUS_MISSED, 'label' => 'Missed'],
                 ['value' => self::STATUS_NOT_STARTED, 'label' => 'Not Started'],
             ],
+        ];
+    }
+
+    /**
+     * Resolve the two foreign keys an `employee_targets` row requires from the
+     * admin-facing form fields (department, academic year, responsible head).
+     *
+     * - The responsible head must be the current head of the selected
+     *   department (validated against `department_heads`).
+     * - The row is anchored to the department's annual plan for that academic
+     *   year. If the department has no plan yet, one is created in the existing
+     *   `annual_plans` table rather than duplicating planning structures.
+     *
+     * @param  array<string, mixed>  $data
+     * @return array{annual_plan_id: int, employee_id: int}
+     */
+    public function resolveWriteContext(array $data, ?User $user, ?int $targetId = null): array
+    {
+        $departmentId = (int) $data['department_id'];
+        $academicYearId = (int) $data['academic_year_id'];
+        $headEmployeeId = (int) $data['department_head_id'];
+
+        $isCurrentHead = DepartmentHead::query()
+            ->current()
+            ->where('department_id', $departmentId)
+            ->where('employee_id', $headEmployeeId)
+            ->exists();
+
+        // Keep historical targets editable after a head change: an existing
+        // row may still point at the previously responsible head.
+        $isExistingResponsible = $targetId !== null
+            && EmployeeTarget::query()
+                ->whereKey($targetId)
+                ->where('employee_id', $headEmployeeId)
+                ->whereHas('employee', fn (Builder $employee) => $employee->where('department_id', $departmentId))
+                ->exists();
+
+        if (! $isCurrentHead && ! $isExistingResponsible) {
+            throw ValidationException::withMessages([
+                'department_head_id' => 'Select the current department head for the chosen department.',
+            ]);
+        }
+
+        $plan = AnnualPlan::query()
+            ->where('department_id', $departmentId)
+            ->where('academic_year_id', $academicYearId)
+            ->orderByDesc('id')
+            ->first();
+
+        if ($plan === null) {
+            $department = Department::query()->findOrFail($departmentId);
+            $academicYear = AcademicYear::query()->findOrFail($academicYearId);
+
+            $plan = AnnualPlan::create([
+                'academic_year_id' => $academicYear->id,
+                'department_id' => $department->id,
+                'title' => mb_substr($department->name.' — '.$academicYear->name.' Institutional KPI Plan', 0, 200),
+                'description' => 'Created automatically when an institutional KPI target was defined for this department and academic year.',
+                'status' => self::STATUS_DRAFT,
+                'created_by' => $user?->id,
+            ]);
+        }
+
+        return [
+            'annual_plan_id' => (int) $plan->id,
+            'employee_id' => $headEmployeeId,
         ];
     }
 
@@ -174,31 +328,43 @@ class AdminKpiTargetService
         // derived statuses depend on linked task completion, so they are
         // expressed with whereHas/whereDoesntHave to stay correct under
         // pagination (filtering after hydration would break page counts).
+        //
+        // Each branch below must mirror deriveStatus() exactly, otherwise the
+        // table, summary cards and donut can disagree with the row badges.
         $status = $filters['status'] ?? null;
 
         if ($status === self::STATUS_DRAFT || $status === self::STATUS_ACTIVE) {
             $query->where('status', $status);
         } elseif ($status === self::STATUS_COMPLETED) {
+            // Completed: stored-completed with no linked tasks, OR linked
+            // tasks where every task has reached completed.
             $query->where(function (Builder $inner) {
-                $inner->where('status', self::STATUS_COMPLETED)
-                    ->orWhere(function (Builder $all) {
-                        $all->whereHas('tasks')
-                            ->whereDoesntHave('tasks', fn (Builder $t) => $this->notFinished($t));
-                    });
+                $inner->where(function (Builder $stored) {
+                    $stored->where('status', self::STATUS_COMPLETED)
+                        ->whereDoesntHave('tasks');
+                })->orWhere(function (Builder $tasks) {
+                    $tasks->whereHas('tasks')
+                        ->whereDoesntHave('tasks', fn (Builder $t) => $this->notFinished($t));
+                });
             });
-        } elseif ($status === self::STATUS_IN_PROGRESS) {
-            $query->where('status', '!=', self::STATUS_COMPLETED)
-                ->whereHas('tasks')
-                ->whereHas('tasks', fn (Builder $t) => $this->notFinished($t));
-        } elseif ($status === self::STATUS_MISSED) {
-            $query->where('status', '!=', self::STATUS_COMPLETED)
-                ->whereNotNull('end_date')
-                ->whereDate('end_date', '<', now()->toDateString())
-                ->whereHas('tasks')
-                ->whereHas('tasks', fn (Builder $t) => $this->notFinished($t));
         } elseif ($status === self::STATUS_NOT_STARTED) {
+            // Not started: no task evidence and the stored status is not completed.
             $query->where('status', '!=', self::STATUS_COMPLETED)
                 ->whereDoesntHave('tasks');
+        } elseif ($status === self::STATUS_MISSED) {
+            // Missed: unfinished linked work whose period end is before today.
+            // The stored status must not override the task evidence.
+            $query->whereHas('tasks', fn (Builder $t) => $this->notFinished($t))
+                ->whereNotNull('end_date')
+                ->whereDate('end_date', '<', now()->toDateString());
+        } elseif ($status === self::STATUS_IN_PROGRESS) {
+            // In progress: unfinished linked work whose period has not expired.
+            // end_date is inclusive, so a target ending today is still in progress.
+            $query->whereHas('tasks', fn (Builder $t) => $this->notFinished($t))
+                ->where(function (Builder $window) {
+                    $window->whereNull('end_date')
+                        ->orWhereDate('end_date', '>=', now()->toDateString());
+                });
         }
 
         return $query;
@@ -234,6 +400,8 @@ class AdminKpiTargetService
         return [
             'id' => $target->id,
             'annual_plan_id' => $target->annual_plan_id,
+            'academic_year_id' => $target->annualPlan?->academic_year_id,
+            'academic_year_name' => $target->annualPlan?->academicYear?->name,
             'employee_id' => $target->employee_id,
             'employee_name' => $employee?->full_name,
             'employee_number' => $employee?->employee_number,
@@ -270,7 +438,8 @@ class AdminKpiTargetService
             return self::STATUS_COMPLETED;
         }
 
-        $expired = $target->end_date !== null && $target->end_date->isPast();
+        $expired = $target->end_date !== null
+            && $target->end_date->toDateString() < now()->toDateString();
 
         if ($expired) {
             return self::STATUS_MISSED;
@@ -292,12 +461,15 @@ class AdminKpiTargetService
     }
 
     /**
+     * Mean achievement, or null when no target has linked-task data. Null is
+     * deliberate: missing data must never be reported as a 0% achievement.
+     *
      * @param  Collection<int, float|null>  $values
      */
-    private function average($values): float
+    private function average($values): ?float
     {
         $clean = $values->filter(fn ($value) => $value !== null);
 
-        return $clean->isEmpty() ? 0.0 : round((float) $clean->avg(), 2);
+        return $clean->isEmpty() ? null : round((float) $clean->avg(), 2);
     }
 }

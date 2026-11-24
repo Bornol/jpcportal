@@ -42,6 +42,6 @@ class ProcessReportDocumentJob implements ShouldQueue
 
     public function handle(ReportAnalysisService $analysis): void
     {
-        $analysis->queue($this->report, $this->reason);
+        $analysis->analyze($this->report);
     }
 }

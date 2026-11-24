@@ -12,7 +12,10 @@ class TaskAssignmentResource extends JsonResource
             'id' => $this->id,
             'task_id' => $this->task_id,
             'employee_id' => $this->employee_id,
-            'employee' => new EmployeeResource($this->whenLoaded('employee')),
+            'employee' => $this->whenLoaded(
+                'employee',
+                fn () => $this->employee ? new EmployeeResource($this->employee) : null,
+            ),
             'status' => $this->status,
             'latest_review_decision' => $this->whenLoaded(
                 'reviews',

@@ -7,6 +7,7 @@ use App\Models\ActivityLog;
 use App\Models\AiAnalysis;
 use App\Models\AiInsight;
 use App\Models\AiValidationResult;
+use App\Models\AnnualPlan;
 use App\Models\Badge;
 use App\Models\Department;
 use App\Models\Employee;
@@ -260,7 +261,148 @@ class AdminDashboardApiTest extends TestCase
             ->assertJsonPath('data.items.0.id', $target->id)
             // Nothing is linked, so the derived actual must be null, not 0 or a guess.
             ->assertJsonPath('data.items.0.actual', null)
-            ->assertJsonPath('data.items.0.achievement_pct', null);
+            ->assertJsonPath('data.items.0.achievement_pct', null)
+            // Missing achievement data must stay null rather than becoming 0%.
+            ->assertJsonPath('data.summary.avg_kpi_achievement', null);
+    }
+
+    public function test_kpi_derived_status_filters_partition_rows_and_summary(): void
+    {
+        $department = Department::factory()->create();
+        $employee = $this->employeeUser($department);
+
+        // Stored-completed with no linked tasks -> completed.
+        $completed = EmployeeTarget::factory()->create([
+            'employee_id' => $employee->id,
+            'status' => 'completed',
+            'end_date' => now()->addMonth()->toDateString(),
+        ]);
+
+        // No linked tasks and not stored completed -> not started.
+        $notStarted = EmployeeTarget::factory()->create([
+            'employee_id' => $employee->id,
+            'status' => 'active',
+            'end_date' => now()->addMonth()->toDateString(),
+        ]);
+
+        // Unfinished work, period ending today -> in progress (end date inclusive).
+        $inProgress = EmployeeTarget::factory()->create([
+            'employee_id' => $employee->id,
+            'status' => 'active',
+            'end_date' => now()->toDateString(),
+        ]);
+        Task::factory()->create([
+            'department_id' => $department->id,
+            'employee_target_id' => $inProgress->id,
+            'status' => 'in_progress',
+        ]);
+
+        // Unfinished work whose period ended yesterday -> missed, even though
+        // the stored status says completed: task evidence wins.
+        $missed = EmployeeTarget::factory()->create([
+            'employee_id' => $employee->id,
+            'status' => 'completed',
+            'end_date' => now()->subDay()->toDateString(),
+        ]);
+        Task::factory()->create([
+            'department_id' => $department->id,
+            'employee_target_id' => $missed->id,
+            'status' => 'in_progress',
+        ]);
+
+        $this->getJson('/api/v1/admin/kpi-targets?per_page=100')
+            ->assertOk()
+            ->assertJsonPath('data.summary.total_kpis', 4)
+            ->assertJsonPath('data.summary.completed_targets', 1)
+            ->assertJsonPath('data.summary.in_progress_targets', 1)
+            ->assertJsonPath('data.summary.missed_targets', 1)
+            ->assertJsonPath('data.summary.not_started_targets', 1);
+
+        $cases = [
+            'completed' => [$completed->id, 'completed_targets'],
+            'in_progress' => [$inProgress->id, 'in_progress_targets'],
+            'missed' => [$missed->id, 'missed_targets'],
+            'not_started' => [$notStarted->id, 'not_started_targets'],
+        ];
+
+        foreach ($cases as $status => [$id, $bucket]) {
+            $response = $this->getJson("/api/v1/admin/kpi-targets?status={$status}&per_page=100")
+                ->assertOk()
+                ->assertJsonPath('data.meta.total', 1)
+                ->assertJsonPath('data.items.0.id', $id)
+                ->assertJsonPath('data.items.0.derived_status', $status)
+                // The cards must follow the selected status filter.
+                ->assertJsonPath('data.summary.total_kpis', 1)
+                ->assertJsonPath("data.summary.{$bucket}", 1);
+
+            foreach (array_keys($cases) as $otherStatus) {
+                if ($otherStatus !== $status) {
+                    $response->assertJsonPath(
+                        'data.summary.'.match ($otherStatus) {
+                            'completed' => 'completed_targets',
+                            'in_progress' => 'in_progress_targets',
+                            'missed' => 'missed_targets',
+                            'not_started' => 'not_started_targets',
+                        },
+                        0,
+                    );
+                }
+            }
+        }
+    }
+
+    public function test_kpi_department_and_academic_year_filters_use_real_records(): void
+    {
+        $yearA = AcademicYear::factory()->create();
+        $yearB = AcademicYear::factory()->create();
+        $departmentA = Department::factory()->create();
+        $departmentB = Department::factory()->create();
+        $employeeA = $this->employeeUser($departmentA);
+        $employeeB = $this->employeeUser($departmentB);
+
+        $planA = AnnualPlan::factory()->create([
+            'academic_year_id' => $yearA->id,
+            'department_id' => $departmentA->id,
+        ]);
+        $planB = AnnualPlan::factory()->create([
+            'academic_year_id' => $yearB->id,
+            'department_id' => $departmentB->id,
+        ]);
+
+        $targetA = EmployeeTarget::factory()->create([
+            'employee_id' => $employeeA->id,
+            'annual_plan_id' => $planA->id,
+        ]);
+        $targetB = EmployeeTarget::factory()->create([
+            'employee_id' => $employeeB->id,
+            'annual_plan_id' => $planB->id,
+        ]);
+
+        $this->getJson("/api/v1/admin/kpi-targets?department_id={$departmentA->id}&per_page=100")
+            ->assertOk()
+            ->assertJsonPath('data.meta.total', 1)
+            ->assertJsonPath('data.items.0.id', $targetA->id);
+
+        $this->getJson("/api/v1/admin/kpi-targets?academic_year_id={$yearB->id}&per_page=100")
+            ->assertOk()
+            ->assertJsonPath('data.meta.total', 1)
+            ->assertJsonPath('data.items.0.id', $targetB->id);
+
+        $this->getJson("/api/v1/admin/kpi-targets?department_id={$departmentA->id}&academic_year_id={$yearB->id}&per_page=100")
+            ->assertOk()
+            ->assertJsonPath('data.meta.total', 0)
+            ->assertJsonPath('data.summary.total_kpis', 0);
+
+        $options = $this->getJson('/api/v1/admin/kpi-targets?per_page=1')->assertOk()->json('data.options');
+        $this->assertContains($departmentA->id, collect($options['departments'])->pluck('id')->all());
+        $this->assertContains($yearB->id, collect($options['academic_years'])->pluck('id')->all());
+    }
+
+    public function test_kpi_status_filter_rejects_unknown_values(): void
+    {
+        $this->getJson('/api/v1/admin/kpi-targets?status=archived')
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['status']);
     }
 
     public function test_kpi_actual_is_derived_from_linked_completed_tasks(): void
@@ -501,6 +643,180 @@ class AdminDashboardApiTest extends TestCase
             ->assertJsonPath('data.validation.sample.total', 1)
             ->assertJsonPath('data.validation.sample.failed', 1)
             ->assertJsonPath('data.reports_analyzed', 1);
+    }
+
+    public function test_performance_overview_excludes_sample_ai_scores(): void
+    {
+        $department = Department::factory()->create();
+        $employee = $this->employeeUser($department);
+        $report = Report::factory()->create(['employee_id' => $employee->id]);
+
+        $sampleAnalysis = AiAnalysis::factory()->create([
+            'report_id' => $report->id,
+            'provider' => 'jpc.sample',
+            'model' => 'development-sample',
+            'status' => 'completed',
+        ]);
+        AiValidationResult::factory()->create([
+            'report_id' => $report->id,
+            'ai_analysis_id' => $sampleAnalysis->id,
+            'overall_score' => 0.95,
+            'result' => 'pass',
+        ]);
+
+        $this->getJson('/api/v1/admin/performance-overview?department_id='.$department->id)
+            ->assertOk()
+            ->assertJsonPath('data.department_performance.0.ai_validation_score', null);
+    }
+
+    public function test_performance_overview_averages_only_verified_live_ai_scores(): void
+    {
+        $department = Department::factory()->create();
+        $employee = $this->employeeUser($department);
+        $report = Report::factory()->create(['employee_id' => $employee->id]);
+
+        $liveAnalysis = AiAnalysis::factory()->create([
+            'report_id' => $report->id,
+            'provider' => 'groq',
+            'model' => 'openai/gpt-oss-120b',
+            'status' => 'completed',
+        ]);
+        AiValidationResult::factory()->create([
+            'report_id' => $report->id,
+            'ai_analysis_id' => $liveAnalysis->id,
+            'overall_score' => 0.8,
+            'result' => 'pass',
+        ]);
+
+        $sampleAnalysis = AiAnalysis::factory()->create([
+            'report_id' => $report->id,
+            'provider' => 'jpc.sample',
+            'model' => 'development-sample',
+            'status' => 'completed',
+        ]);
+        AiValidationResult::factory()->create([
+            'report_id' => $report->id,
+            'ai_analysis_id' => $sampleAnalysis->id,
+            'overall_score' => 0.1,
+            'result' => 'fail',
+        ]);
+
+        $this->getJson('/api/v1/admin/performance-overview?department_id='.$department->id)
+            ->assertOk()
+            ->assertJsonPath('data.department_performance.0.ai_validation_score', 80);
+    }
+
+    public function test_performance_overview_report_status_buckets_are_mutually_exclusive(): void
+    {
+        $department = Department::factory()->create();
+        $employee = $this->employeeUser($department);
+        $year = (int) now()->year;
+
+        $statuses = [
+            'approved' => 2,
+            'submitted' => 1,
+            'under_review' => 1,
+            'revision_required' => 1,
+            'draft' => 1,
+            'rejected' => 1,
+            'cancelled' => 1,
+            'archived' => 1,
+        ];
+
+        foreach ($statuses as $status => $count) {
+            for ($i = 0; $i < $count; $i++) {
+                Report::factory()->create([
+                    'employee_id' => $employee->id,
+                    'status' => $status,
+                    'submitted_at' => $status === 'draft' ? null : now(),
+                    'is_late' => $status === 'approved' && $i === 0,
+                ]);
+            }
+        }
+
+        $response = $this->getJson(
+            '/api/v1/admin/performance-overview?year='.$year.'&department_id='.$department->id
+        )->assertOk();
+
+        $status = $response->json('data.report_status');
+        $values = collect($status['items'])->pluck('value', 'key');
+
+        $this->assertSame(9, $status['total']);
+        $this->assertSame(9, (int) $values->sum());
+        $this->assertSame(2, $values['approved']);
+        $this->assertSame(2, $values['pending_review']);
+        $this->assertSame(1, $values['revision_required']);
+        $this->assertSame(1, $values['draft']);
+        $this->assertSame(1, $values['rejected']);
+        $this->assertSame(1, $values['cancelled']);
+        $this->assertSame(1, $values['archived']);
+        $this->assertSame(0, $values['other']);
+        $this->assertFalse($values->has('late'));
+        $this->assertSame(1, $status['late']);
+        $this->assertSame(11.11, $status['late_percent']);
+        $this->assertEqualsWithDelta(100.0, (float) collect($status['items'])->sum('percent'), 0.1);
+    }
+
+    public function test_performance_overview_report_status_respects_period_and_department(): void
+    {
+        $currentYear = (int) now()->year;
+        $departmentA = Department::factory()->create();
+        $departmentB = Department::factory()->create();
+        $employeeA = $this->employeeUser($departmentA);
+        $employeeB = $this->employeeUser($departmentB);
+
+        Report::factory()->create([
+            'employee_id' => $employeeA->id,
+            'status' => 'submitted',
+            'submitted_at' => now(),
+        ]);
+        Report::factory()->create([
+            'employee_id' => $employeeA->id,
+            'status' => 'approved',
+            'submitted_at' => now()->subYear(),
+            'approved_at' => now()->subYear(),
+        ]);
+        Report::factory()->create([
+            'employee_id' => $employeeB->id,
+            'status' => 'draft',
+            'submitted_at' => null,
+        ]);
+
+        $currentA = $this->getJson(
+            '/api/v1/admin/performance-overview?year='.$currentYear.'&department_id='.$departmentA->id
+        )->assertOk()->json('data.report_status');
+
+        $previousA = $this->getJson(
+            '/api/v1/admin/performance-overview?year='.($currentYear - 1).'&department_id='.$departmentA->id
+        )->assertOk()->json('data.report_status');
+
+        $currentB = $this->getJson(
+            '/api/v1/admin/performance-overview?year='.$currentYear.'&department_id='.$departmentB->id
+        )->assertOk()->json('data.report_status');
+
+        $this->assertSame(1, $currentA['total']);
+        $this->assertSame(1, collect($currentA['items'])->firstWhere('key', 'pending_review')['value']);
+
+        $this->assertSame(1, $previousA['total']);
+        $this->assertSame(1, collect($previousA['items'])->firstWhere('key', 'approved')['value']);
+
+        $this->assertSame(1, $currentB['total']);
+        $this->assertSame(1, collect($currentB['items'])->firstWhere('key', 'draft')['value']);
+    }
+
+    public function test_performance_overview_report_status_is_empty_without_records(): void
+    {
+        $department = Department::factory()->create();
+
+        $response = $this->getJson(
+            '/api/v1/admin/performance-overview?department_id='.$department->id
+        )->assertOk();
+
+        $status = $response->json('data.report_status');
+
+        $this->assertSame(0, $status['total']);
+        $this->assertSame(0, $status['late']);
+        $this->assertSame(0, (int) collect($status['items'])->sum('value'));
     }
 
     public function test_ai_insights_provider_status_requires_a_recorded_live_request(): void

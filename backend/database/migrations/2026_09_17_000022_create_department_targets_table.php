@@ -10,7 +10,8 @@ return new class extends Migration
     {
         Schema::create('department_targets', function (Blueprint $table) {
             $table->id();
-            $table->foreignId('department_plan_id')->constrained('department_plans')->restrictOnDelete()->cascadeOnUpdate();
+            // Department KPIs may be created without a department plan.
+            $table->foreignId('department_plan_id')->nullable()->constrained('department_plans')->nullOnDelete()->cascadeOnUpdate();
             $table->foreignId('department_id')->constrained('departments')->restrictOnDelete()->cascadeOnUpdate();
             $table->string('target_name', 255);
             $table->text('target_description')->nullable();

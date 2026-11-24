@@ -5,6 +5,7 @@ import { reportWorkflowService } from '../../services/reportWorkflowService'
 import type { EmployeeReport, ReviewHistoryItem } from '../../services/employeePortalService'
 import type { ReportTimelineEvent } from '../../types/reportWorkflow'
 import { PATHS, employeeReportEditPath } from '../../routes/paths'
+import { AiReportSummaryDisclaimer } from '../../components/ai/AiReportSummaryDisclaimer'
 
 const statusLabel = (status: string) => ({
   draft: 'Draft',
@@ -66,8 +67,10 @@ export default function EmployeeReportDetailPage() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [tab, setTab] = useState<'overview' | 'ai' | 'feedback' | 'history'>('overview')
-  const [summaryBusy, setSummaryBusy] = useState(false)
+  const [summaryAction, setSummaryAction] = useState<'generate' | 'regenerate' | null>(null)
   const [summaryMessage, setSummaryMessage] = useState<string | null>(null)
+  const [summaryDetails, setSummaryDetails] = useState<string | null>(null)
+  const summaryBusy = summaryAction !== null
 
   const load = async (id: string) => {
     setLoading(true); setError(null)
@@ -112,17 +115,25 @@ export default function EmployeeReportDetailPage() {
 
   const onGenerateSummary = async (regenerate: boolean) => {
     if (!reportId) return
-    setSummaryBusy(true); setSummaryMessage(null)
+    setSummaryAction(regenerate ? 'regenerate' : 'generate')
+    setSummaryMessage(null)
+    setSummaryDetails(null)
     try {
       const result = await generateMyReportSummary(reportId, regenerate)
-      const payload = result.data as { ai_summary_status?: string; message?: string }
-      setSummaryMessage(payload?.message || (payload?.ai_summary_status === 'generated' ? 'AI summary generated.' : `AI summary status: ${payload?.ai_summary_status ?? 'updated'}.`))
+      const payload = result.data as { ai_summary_status?: string; message?: string; details?: string | null }
+      setSummaryMessage(
+        payload?.message ||
+          (payload?.ai_summary_status === 'generated'
+            ? 'AI summary generated successfully.'
+            : `AI summary status: ${payload?.ai_summary_status ?? 'updated'}.`),
+      )
+      setSummaryDetails(payload?.details || null)
       await load(reportId)
       setTab('ai')
     } catch (e) {
       setSummaryMessage(e instanceof Error ? e.message : 'AI summary could not be generated.')
     } finally {
-      setSummaryBusy(false)
+      setSummaryAction(null)
     }
   }
 
@@ -168,15 +179,26 @@ export default function EmployeeReportDetailPage() {
           {isDraft && <Link to={employeeReportEditPath(report.id)} className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-2 text-sm font-medium text-amber-700">Edit Draft</Link>}
           {canGenerateSummary && (
             <>
-              <button type="button" disabled={summaryBusy} onClick={() => void onGenerateSummary(false)} className="rounded-lg border border-blue-200 bg-blue-50 px-4 py-2 text-sm font-medium text-blue-700 disabled:opacity-50">{summaryBusy ? 'Working...' : 'Generate JPC AIDE Summary'}</button>
-              <button type="button" disabled={summaryBusy} onClick={() => void onGenerateSummary(true)} className="rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 disabled:opacity-50">Regenerate JPC AIDE Summary</button>
+              <button type="button" disabled={summaryBusy} onClick={() => void onGenerateSummary(false)} className="inline-flex items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-4 py-2 text-sm font-medium text-blue-700 disabled:cursor-not-allowed disabled:opacity-50">
+                {summaryAction === 'generate' && <span className="h-4 w-4 animate-spin rounded-full border-2 border-blue-300 border-t-blue-700" aria-hidden="true" />}
+                {summaryAction === 'generate' ? 'Generating…' : 'Generate JPC AIDE Summary'}
+              </button>
+              <button type="button" disabled={summaryBusy} onClick={() => void onGenerateSummary(true)} className="inline-flex items-center gap-2 rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 disabled:cursor-not-allowed disabled:opacity-50">
+                {summaryAction === 'regenerate' && <span className="h-4 w-4 animate-spin rounded-full border-2 border-gray-300 border-t-gray-700" aria-hidden="true" />}
+                {summaryAction === 'regenerate' ? 'Regenerating…' : 'Regenerate JPC AIDE Summary'}
+              </button>
             </>
           )}
           <button type="button" onClick={() => window.print()} className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white">Download / Print Report</button>
         </div>
       </div>
 
-      {summaryMessage && <div className="rounded-lg border border-blue-200 bg-blue-50 p-4 text-sm text-blue-800 print:hidden">{summaryMessage}</div>}
+      {summaryMessage && (
+        <div className="rounded-lg border border-blue-200 bg-blue-50 p-4 text-sm text-blue-800 print:hidden">
+          <p>{summaryMessage}</p>
+          {summaryDetails && <p className="mt-1 text-xs text-blue-700/80">Details: {summaryDetails}</p>}
+        </div>
+      )}
       {isRevisionRequired && <div className="rounded-lg border border-orange-200 bg-orange-50 p-4 text-sm text-orange-800 print:hidden">This report was returned for revision. Review feedback, then edit/resubmit through the available revision workflow.</div>}
 
       <div className="grid gap-6 lg:grid-cols-[1.4fr,1fr]">
@@ -264,17 +286,23 @@ export default function EmployeeReportDetailPage() {
 
       <SectionCard title="AI-Generated Summary">
         <div className="mb-4 flex flex-wrap items-center gap-2 text-sm print:hidden">
-          <span className="rounded-full bg-gray-100 px-2.5 py-1 font-medium text-gray-700">Status: {report.ai_summary_status || ai?.status || 'Not generated'}</span>
+          <span className="rounded-full bg-gray-100 px-2.5 py-1 font-medium text-gray-700">Status: {(report.ai_summary_status || ai?.status || 'not_generated').replace(/_/g, ' ')}</span>
           {ai?.generated_at && <span className="text-gray-500">Generated: {formatDate(ai.generated_at)}</span>}
         </div>
+        {summaryBusy && (
+          <div className="mb-4 flex items-center gap-3 rounded-lg border border-blue-200 bg-blue-50 p-4 text-sm text-blue-800">
+            <span className="h-5 w-5 animate-spin rounded-full border-2 border-blue-300 border-t-blue-700" aria-hidden="true" />
+            <span>{summaryAction === 'regenerate' ? 'Regenerating the JPC AIDE summary from the saved report…' : 'Generating the JPC AIDE summary from the saved report…'}</span>
+          </div>
+        )}
         {!ai || report.ai_summary_status === 'not_generated' || report.ai_summary_status === 'generating' ? (
           <div className="rounded-lg border border-dashed border-gray-300 p-4 text-sm text-gray-600">
             {report.status === 'draft'
               ? 'AI summary is generated after the report is submitted.'
               : report.ai_summary_status === 'unavailable'
-                ? 'AI summary is unavailable right now. The report submission was successful; you can try generating the summary again later.'
+                ? 'AI summary is unavailable right now because the configured AI provider could not be reached. The report submission was successful; use “Generate JPC AIDE Summary” to retry.'
                 : report.ai_summary_status === 'failed'
-                  ? 'AI summary generation failed. You can try generating it again.'
+                  ? 'AI summary generation failed because the AI provider rejected the request. Use “Generate JPC AIDE Summary” to retry.'
                   : 'No JPC AIDE summary is available yet. Use “Generate JPC AIDE Summary” after submission.'}
           </div>
         ) : (
@@ -290,7 +318,7 @@ export default function EmployeeReportDetailPage() {
               <SummaryList title="Recommendations" items={ai.recommendations} />
             </div>
             <SummaryList title="Next Steps" items={ai.next_steps} />
-            {ai.disclaimer && <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">{ai.disclaimer}</p>}
+            <AiReportSummaryDisclaimer className="mt-4" />
           </div>
         )}
       </SectionCard>

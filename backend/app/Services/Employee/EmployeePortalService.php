@@ -17,7 +17,7 @@ use App\Services\AiReports\ReportAnalysisService;
 use App\Services\Reports\EmployeeReportSummaryService;
 use App\Services\Reports\PerformanceCalculationService;
 use App\Services\TaskManagement\TaskAssignmentService;
-use App\Services\TaskManagement\TaskProgressService;
+use App\Services\TaskManagement\TaskRequirementProgressService;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
@@ -46,7 +46,10 @@ class EmployeePortalService
         private readonly PerformanceCalculationService $performanceCalculation,
         private readonly ReportAnalysisService $reportAnalysisService,
         private readonly EmployeeTargetService $employeeTargetService,
-        private readonly ?EmployeeReportSummaryService $employeeReportSummaryService = null,
+        // Required (not nullable): Laravel 12 returns a parameter's default
+        // value for unbound optional class dependencies, which previously
+        // injected null and silently disabled AI summary generation.
+        private readonly EmployeeReportSummaryService $employeeReportSummaryService,
     ) {}
 
     private const CACHE_TTL = 300; // 5 minutes
@@ -219,35 +222,26 @@ class EmployeePortalService
         return $this->taskShape($assignment, detailed: true);
     }
 
+    /**
+     * Manual progress updates are intentionally rejected.
+     *
+     * Progress is the single source of truth produced by
+     * {@see TaskRequirementProgressService} from validated requirements and
+     * submitted evidence. Accepting a percentage here would let an employee
+     * fabricate completion, so the endpoint stays registered (backward
+     * compatible route) but always answers 422.
+     */
     public function updateTaskProgress(User $user, int $assignmentId, int $progress): array
     {
         $employee = $this->requireEmployee($user);
-        $assignment = TaskAssignment::where('employee_id', $employee->id)
-            ->with('task')
-            ->findOrFail($assignmentId);
 
-        if ($progress < 0 || $progress > 100) {
-            throw ValidationException::withMessages(['progress' => ['Progress must be between 0 and 100.']]);
-        }
+        // Resolve ownership first so an employee can never probe another
+        // employee's assignment id through this endpoint.
+        TaskAssignment::where('employee_id', $employee->id)->findOrFail($assignmentId);
 
-        if ($assignment->status === 'completed') {
-            throw ValidationException::withMessages([
-                'progress' => ['Approved work is locked at 100% and cannot be changed.'],
-            ]);
-        }
-
-        // Use the shared progress service so the assignment value and the
-        // progress history stay in sync with the main task-management surface.
-        app(TaskProgressService::class)->updateProgress(
-            $assignment,
-            (float) $progress,
-            null,
-            $employee,
-        );
-
-        $this->invalidate($employee);
-
-        return $this->taskShape($assignment->fresh(['task']));
+        throw ValidationException::withMessages([
+            'progress' => ['Progress is calculated automatically from validated requirements and submitted evidence; manual updates are not allowed.'],
+        ]);
     }
 
     public function submitTask(User $user, int $assignmentId, array $data): array
@@ -269,14 +263,15 @@ class EmployeePortalService
 
         $assignment->update([
             'status' => 'submitted',
-            // Submission always means the employee considers the work 100%
-            // done. completed_at is reserved for the approval timestamp.
-            'progress_percentage' => 100,
+            // Submission no longer asserts 100% completion. The requirement
+            // assessment credits only the work backed by the submission.
             'completed_at' => null,
             'remarks' => ($data['notes'] ?? null),
         ]);
 
         app(\App\Services\TaskManagement\TaskService::class)->syncAggregateStatus($assignment->task);
+
+        $this->triggerRequirementAssessment($assignment, 'task_submission', $user);
 
         $this->invalidate($employee);
 
@@ -375,6 +370,7 @@ class EmployeePortalService
         $report = Report::create($payload);
         $this->storeAttachments($report, $attachments, $user);
 
+        $this->triggerDraftAssessment($report);
         $this->invalidate($employee);
 
         return $report->fresh(['files', 'task']);
@@ -402,9 +398,28 @@ class EmployeePortalService
         }
         $this->storeAttachments($report, $attachments, $user);
 
+        $this->triggerDraftAssessment($report->fresh(['files']));
         $this->invalidate($employee);
 
         return $report->fresh(['files', 'task']);
+    }
+
+    /**
+     * Assess draft saves/uploads that already carry inspectable evidence.
+     *
+     * An empty draft must not reset verified progress, so the trigger is only
+     * fired when the draft has written content or an attached document.
+     */
+    private function triggerDraftAssessment(Report $report): void
+    {
+        $hasContent = trim((string) $report->content) !== '';
+        $hasFiles = $report->files()->exists();
+
+        if (! $hasContent && ! $hasFiles) {
+            return;
+        }
+
+        $this->triggerReportAssessment($report, 'report_draft_save');
     }
 
     /**
@@ -442,6 +457,11 @@ class EmployeePortalService
         $summaryResult = $this->generateAutomaticSummary($report->fresh(['task', 'employee', 'files']));
 
         $this->dispatchAiPipeline($report);
+
+        // Trigger the requirement-based progress recalculation from the actual
+        // submitted report content and its support documents/links.
+        $this->triggerReportAssessment($report, 'report_submission');
+
         $this->invalidate($employee);
 
         return [
@@ -468,10 +488,8 @@ class EmployeePortalService
             ]);
         }
 
-        if ($this->employeeReportSummaryService === null) {
-            return $this->summaryUnavailableShape($report, 'AI summary service is not configured.');
-        }
-
+        // Service is a required constructor dependency; generation cannot be
+        // silently skipped.
         $result = $this->employeeReportSummaryService->generate($report, $regenerate);
         $this->invalidate($employee);
 
@@ -1494,6 +1512,15 @@ class EmployeePortalService
                 'comments' => $r->comments,
                 'reviewed_at' => optional($r->reviewed_at)->toIso8601String(),
             ])->values() ?? [];
+
+            // Authoritative, read-only AI progress assessment. Employees can
+            // read this but never write the percentage it reports.
+            try {
+                $base['ai_progress_assessment'] = app(TaskRequirementProgressService::class)->present($a);
+            } catch (\Throwable $exception) {
+                report($exception);
+                $base['ai_progress_assessment'] = null;
+            }
         }
 
         return $base;
@@ -1570,7 +1597,7 @@ class EmployeePortalService
                 'accomplishments' => $denormalized['accomplishments'] ?? [],
                 'issues' => $denormalized['challenges'] ?? [],
                 'generated_at' => optional($report->ai_summary_generated_at)->toIso8601String(),
-                'disclaimer' => $denormalized['disclaimer'] ?? 'AI-generated summary based on the submitted report. Verify against the original report before making official decisions.',
+                'disclaimer' => $denormalized['disclaimer'] ?? "AI-generated summary for reference only. This summary is based on the employee's submitted report and may not contain all details. Review the original report and supporting documents before making any official decisions.",
             ];
         } elseif ($latestSummary) {
             $raw = is_string($latestSummary->summary) ? json_decode($latestSummary->summary, true) : $latestSummary->summary;
@@ -1587,7 +1614,7 @@ class EmployeePortalService
                 'accomplishments' => $raw['accomplishments'] ?? ($latestSummary->key_accomplishments ?? []),
                 'issues' => $raw['issues'] ?? ($latestSummary->issues ?? []),
                 'generated_at' => optional($latestSummary->generated_at)->toIso8601String(),
-                'disclaimer' => $raw['disclaimer'] ?? 'AI-generated summary. Verify against the original report.',
+                'disclaimer' => $raw['disclaimer'] ?? "AI-generated summary for reference only. This summary is based on the employee's submitted report and may not contain all details. Review the original report and supporting documents before making any official decisions.",
             ];
         }
 
@@ -1846,12 +1873,6 @@ class EmployeePortalService
      */
     private function generateAutomaticSummary(Report $report): array
     {
-        if ($this->employeeReportSummaryService === null) {
-            $report->forceFill(['ai_summary_status' => 'unavailable'])->save();
-
-            return $this->summaryUnavailableShape($report, 'AI summary service is not configured.');
-        }
-
         $report->forceFill(['ai_summary_status' => 'generating'])->save();
 
         try {
@@ -1873,7 +1894,7 @@ class EmployeePortalService
             'ai_summary_status' => $report->ai_summary_status ?: 'unavailable',
             'ai_summary_generated_at' => optional($report->ai_summary_generated_at)->toIso8601String(),
             'summary' => null,
-            'message' => 'AI summary is unavailable. The report was still saved/submitted successfully.',
+            'message' => 'AI summary could not be generated right now. Your report was saved successfully. Please try again.',
             'details' => $message,
             'regenerated' => false,
         ];
@@ -1919,6 +1940,40 @@ class EmployeePortalService
         }
         if (class_exists(ValidateReportJob::class)) {
             dispatch(new ValidateReportJob($report->id))->onQueue('ai');
+        }
+    }
+
+    /**
+     * Recalculate requirement-based progress after an employee task action.
+     * Assessment failures never break the employee action; the error is logged.
+     */
+    private function triggerRequirementAssessment(
+        TaskAssignment $assignment,
+        string $trigger,
+        User $actor,
+    ): void {
+        try {
+            app(TaskRequirementProgressService::class)->assess(
+                $assignment,
+                $trigger,
+                $assignment->submissions()->latest('version')->first(),
+                null,
+                $actor,
+            );
+        } catch (\Throwable $exception) {
+            report($exception);
+        }
+    }
+
+    /**
+     * Recalculate requirement-based progress from a submitted report.
+     */
+    private function triggerReportAssessment(Report $report, string $trigger): void
+    {
+        try {
+            app(TaskRequirementProgressService::class)->assessForReport($report, $trigger);
+        } catch (\Throwable $exception) {
+            report($exception);
         }
     }
 

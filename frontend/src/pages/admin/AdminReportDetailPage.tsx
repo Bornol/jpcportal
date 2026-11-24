@@ -3,6 +3,7 @@ import { useParams, useNavigate } from 'react-router-dom'
 import { getAdminReport, overrideAdminReport } from '../../services/adminPortalService'
 import type { AdminReportDetail } from '../../services/adminPortalService'
 import { PATHS } from '../../routes/paths'
+import { AiReportSummaryDisclaimer } from '../../components/ai/AiReportSummaryDisclaimer'
 
 export default function AdminReportDetailPage() {
   const { reportId } = useParams()
@@ -95,7 +96,7 @@ export default function AdminReportDetailPage() {
               </div>
             ))}
           </div>
-          <p className="text-[11px] text-indigo-600 italic">ℹ️ {report.ai_validation.disclaimer}</p>
+          <AiReportSummaryDisclaimer className="mt-3" />
         </div>
       </div>
 

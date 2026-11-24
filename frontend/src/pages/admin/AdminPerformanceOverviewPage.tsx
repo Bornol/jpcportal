@@ -9,7 +9,6 @@ import {
   FilterBar,
   LoadingPanel,
   Panel,
-  SampleDataNotice,
   Select,
   Table,
   Td,
@@ -140,17 +139,17 @@ export default function AdminPerformanceOverviewPage() {
                         <Td className="text-right tabular-nums">{pct(dept.report_coverage_pct)}</Td>
                         <Td className="text-right tabular-nums">{pct(dept.kpi_achievement_pct)}</Td>
                         <Td className="text-right tabular-nums">{num(dept.late_tasks)}</Td>
-                        <Td className="text-right tabular-nums">{pct(dept.ai_validation_score)}</Td>
+                        <Td className="text-right tabular-nums">
+                          {dept.ai_validation_score === null ? 'N/A' : pct(dept.ai_validation_score)}
+                        </Td>
                       </tr>
                     ))}
                   </tbody>
                 </Table>
-                {data.department_performance.some((d) => d.ai_validation_score !== null) ? (
-                  <SampleDataNotice>
-                    The AI score column comes from the seeded <strong>jpc.sample</strong> provider and reflects sample
-                    data, not a live analysis.
-                  </SampleDataNotice>
-                ) : null}
+                <p className="mt-2 text-[11px] text-slate-500">
+                  AI score averages verified live analysis results only. Seeded or unverified sample analyses are not
+                  counted; departments without a verified result show N/A.
+                </p>
               </div>
             )}
           </Panel>
@@ -199,11 +198,21 @@ export default function AdminPerformanceOverviewPage() {
               data={data.report_status.items}
               centreLabel="reports"
               centreValue={data.report_status.total}
-              // `submitted` already contains the approved reports, so these
-              // buckets overlap and must not be read as shares of one total.
-              mutuallyExclusive={false}
               emptyMessage="No reports recorded for this selection."
             />
+            <p className="mt-3 text-[11px] text-slate-500">
+              Each report contributes to exactly one workflow status, so the slices add up to the total.
+            </p>
+            <div className="mt-3 flex items-center justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
+              <span className="text-xs font-semibold text-slate-700">Late submissions</span>
+              <span className="text-sm font-bold tabular-nums text-slate-900">
+                {num(data.report_status.late)}
+                <span className="font-normal text-slate-500"> ({pct(data.report_status.late_percent)})</span>
+              </span>
+            </div>
+            <p className="mt-1 text-[11px] text-slate-500">
+              Lateness is a timing attribute, not a workflow status, so it is reported separately from the donut.
+            </p>
           </Panel>
 
           <div className="grid lg:grid-cols-2 gap-6">

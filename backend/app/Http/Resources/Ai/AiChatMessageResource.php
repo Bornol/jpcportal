@@ -12,6 +12,6 @@ class AiChatMessageResource extends JsonResource
             return [];
         }
 
-return ['id' => $this->id, 'conversation_id' => $this->conversation_id, 'role' => $this->role->value ?? $this->role, 'content' => $this->content, 'intent' => $this->intent, 'tool_results' => $this->tool_results, 'created_at' => $this->created_at];
+return ['id' => $this->id, 'conversation_id' => $this->conversation_id, 'role' => $this->role->value ?? $this->role, 'content' => $this->content, 'intent' => $this->intent, 'tool_results' => $this->tool_results, 'attachments' => AiChatAttachmentResource::collection($this->whenLoaded('attachments')), 'created_at' => $this->created_at];
     }
 }

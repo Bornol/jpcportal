@@ -52,7 +52,7 @@
   --radius: 10px;
   --shadow: 0 1px 3px rgba(15, 23, 42, 0.08), 0 1px 2px rgba(15, 23, 42, 0.04);
   --shadow-lg: 0 8px 24px rgba(15, 23, 42, 0.12);
-  --sidebar-width: 250px;
+  --sidebar-width: 280px;
   --header-height: 60px;
   --font: 'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial,
     sans-serif;
@@ -236,8 +236,8 @@ a {
    up even when the icon grid is mixed with plain admin links. */
 .sidebar__link--iconised {
   display: flex;
-  align-items: center;
-  gap: 0.6rem;
+  align-items: flex-start;
+  gap: 0.65rem;
   min-width: 0;
 }
 
@@ -248,6 +248,7 @@ a {
   justify-content: center;
   width: 22px;
   height: 22px;
+  margin-top: 1px;
   border-radius: 6px;
   background: rgba(255, 255, 255, 0.09);
   color: inherit;
@@ -258,13 +259,13 @@ a {
   color: var(--color-primary-dark);
 }
 
-/* Long labels truncate with an ellipsis instead of wrapping awkwardly;
-   the full text stays accessible via the link's `title`. */
+/* Labels wrap instead of truncating so long menu titles stay readable; the
+   link's `title` still exposes the full text as a tooltip. */
 .sidebar__link-label {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
 }
 
 /* Section headings sit quieter than real menu items: smaller, dimmer,
@@ -328,7 +329,7 @@ a {
 
 .sidebar__group-toggle {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 0.55rem;
   width: 100%;
   padding: 0.5rem 0.65rem;
@@ -354,19 +355,21 @@ a {
 .sidebar__group-icon {
   display: inline-flex;
   flex-shrink: 0;
+  margin-top: 2px;
   opacity: 0.85;
 }
 
 .sidebar__group-label {
   flex: 1;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
 }
 
 .sidebar__group-chevron {
   flex-shrink: 0;
+  margin-top: 3px;
   opacity: 0.7;
   transform: rotate(-90deg);
   transition: transform 0.15s ease;
@@ -564,7 +567,7 @@ a {
 .app-content {
   flex: 1;
   padding: 1.5rem;
-  max-width: 1200px;
+  max-width: 1320px;
   width: 100%;
   margin: 0 auto;
 }
@@ -1962,6 +1965,187 @@ a {
   cursor: progress;
 }
 
+/* AI progress assessment -------------------------------------------- */
+
+.task-assessment-section {
+  margin-top: 1.5rem;
+  border-top: 1px solid var(--color-border);
+  padding-top: 1.25rem;
+}
+
+.task-assessment__intro {
+  color: var(--color-text-muted);
+  font-size: 0.88rem;
+  margin: 0.35rem 0 1rem;
+}
+
+.task-assessment__summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 0.75rem;
+  margin-bottom: 0.85rem;
+}
+
+.task-assessment__label {
+  margin: 0;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--color-text-muted);
+}
+
+.task-assessment__value {
+  margin: 0.2rem 0 0;
+  font-size: 1.7rem;
+  font-weight: 800;
+  color: var(--color-primary);
+}
+
+.task-assessment__status {
+  margin: 0.2rem 0 0;
+  font-weight: 700;
+}
+
+.task-assessment__meter {
+  height: 0.65rem;
+  border-radius: 999px;
+  background: var(--color-border);
+  overflow: hidden;
+  margin-bottom: 1rem;
+}
+
+.task-assessment__meter span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #0b2a5b, #2f6fed);
+}
+
+.task-assessment__explanation {
+  margin: 0 0 1rem;
+  line-height: 1.55;
+}
+
+.task-assessment__notice {
+  border: 1px solid var(--color-border);
+  border-left: 4px solid #d97706;
+  background: rgba(217, 119, 6, 0.06);
+  border-radius: var(--radius);
+  padding: 0.7rem 0.9rem;
+  margin-bottom: 0.9rem;
+  font-size: 0.88rem;
+}
+
+.task-assessment__notice ul {
+  margin: 0.35rem 0 0;
+  padding-left: 1.1rem;
+}
+
+.task-assessment__group {
+  margin-top: 1.1rem;
+}
+
+.task-assessment__group h5 {
+  margin: 0 0 0.5rem;
+  font-size: 0.95rem;
+}
+
+.task-requirement-list,
+.task-assessment-history {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.6rem;
+}
+
+.task-requirement {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  padding: 0.7rem 0.85rem;
+  background: var(--color-surface);
+}
+
+.task-requirement--completed {
+  border-left: 4px solid #15803d;
+}
+
+.task-requirement--partially_completed {
+  border-left: 4px solid #0891b2;
+}
+
+.task-requirement--needs_revision {
+  border-left: 4px solid #d97706;
+}
+
+.task-requirement--unable_to_verify,
+.task-requirement--not_started {
+  border-left: 4px solid #9ca3af;
+}
+
+.task-requirement__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.4rem;
+}
+
+.task-requirement__status {
+  font-size: 0.74rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--color-text-muted);
+}
+
+.task-requirement__status--completed {
+  color: #15803d;
+}
+
+.task-requirement__status--partially_completed {
+  color: #0891b2;
+}
+
+.task-requirement__status--needs_revision {
+  color: #b45309;
+}
+
+.task-requirement__meta,
+.task-requirement__evidence,
+.task-requirement__explanation {
+  margin: 0.35rem 0 0;
+  font-size: 0.85rem;
+  line-height: 1.5;
+}
+
+.task-requirement__meta {
+  color: var(--color-text-muted);
+}
+
+.task-assessment-history__item {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  padding: 0.55rem 0.75rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  font-size: 0.85rem;
+}
+
+.task-assessment-history__meta,
+.task-assessment-history__explanation {
+  color: var(--color-text-muted);
+}
+
+.task-assessment__disclaimer {
+  margin-top: 1rem;
+  font-size: 0.78rem;
+  color: var(--color-text-muted);
+  font-style: italic;
+}
+
 /* Bar chart --------------------------------------------------------- */
 
 .task-chart {
@@ -2520,3 +2704,219 @@ a {
   color: transparent;
 }
 
+
+/* ------------------------------------------------------------------ */
+/* JPC AIDE Markdown typography                                       */
+/*                                                                    */
+/* Shared by the floating dashboard assistant and the full-page AI    */
+/* chat views. Scoped to `.ai-markdown` so report/table styles farther */
+/* down the cascade are untouched.                                    */
+/* ------------------------------------------------------------------ */
+.ai-markdown {
+  font-family: var(--font);
+  font-size: 0.875rem;
+  line-height: 1.65;
+  color: inherit;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.ai-markdown > :first-child {
+  margin-top: 0;
+}
+
+.ai-markdown > :last-child {
+  margin-bottom: 0;
+}
+
+.ai-markdown p {
+  margin: 0 0 0.75rem;
+  white-space: pre-wrap;
+}
+
+.ai-markdown h1,
+.ai-markdown h2,
+.ai-markdown h3,
+.ai-markdown h4,
+.ai-markdown h5,
+.ai-markdown h6 {
+  margin: 1rem 0 0.45rem;
+  color: #0f172a;
+  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+}
+
+.ai-markdown h1 {
+  font-size: 1.2rem;
+  padding-bottom: 0.3rem;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.ai-markdown h2 {
+  font-size: 1.05rem;
+}
+
+.ai-markdown h3 {
+  font-size: 0.95rem;
+}
+
+.ai-markdown h4,
+.ai-markdown h5,
+.ai-markdown h6 {
+  font-size: 0.875rem;
+}
+
+.ai-markdown strong {
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.ai-markdown em {
+  font-style: italic;
+}
+
+.ai-markdown del {
+  text-decoration: line-through;
+  opacity: 0.8;
+}
+
+.ai-markdown ul,
+.ai-markdown ol {
+  margin: 0.4rem 0 0.85rem;
+  padding-left: 1.35rem;
+}
+
+.ai-markdown ul {
+  list-style: disc;
+}
+
+.ai-markdown ul ul {
+  list-style: circle;
+}
+
+.ai-markdown ol {
+  list-style: decimal;
+}
+
+.ai-markdown li {
+  margin: 0.25rem 0;
+  padding-left: 0.1rem;
+  white-space: pre-wrap;
+}
+
+.ai-markdown li > p {
+  margin: 0.2rem 0;
+}
+
+.ai-markdown li > ul,
+.ai-markdown li > ol {
+  margin: 0.25rem 0 0.35rem;
+}
+
+.ai-markdown blockquote {
+  margin: 0.8rem 0;
+  padding: 0.65rem 0.9rem;
+  border-left: 3px solid #6366f1;
+  border-radius: 0 0.5rem 0.5rem 0;
+  background: #eef2ff;
+  color: #312e81;
+}
+
+.ai-markdown blockquote p:last-child {
+  margin-bottom: 0;
+}
+
+.ai-markdown hr {
+  margin: 1rem 0;
+  border: 0;
+  border-top: 1px solid var(--color-border);
+}
+
+.ai-markdown a {
+  color: var(--color-primary);
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  text-decoration-color: rgba(30, 78, 216, 0.35);
+}
+
+.ai-markdown a:hover {
+  text-decoration-color: currentColor;
+}
+
+.ai-markdown code {
+  padding: 0.1rem 0.3rem;
+  border-radius: 0.3rem;
+  background: #f1f5f9;
+  color: #0f172a;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace;
+  font-size: 0.82em;
+}
+
+.ai-markdown pre {
+  margin: 0.8rem 0;
+  padding: 0.8rem 0.95rem;
+  max-width: 100%;
+  overflow-x: auto;
+  border-radius: 0.6rem;
+  background: #0f172a;
+  color: #e2e8f0;
+}
+
+.ai-markdown pre code {
+  display: block;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 0.8rem;
+  line-height: 1.6;
+  white-space: pre;
+}
+
+.ai-markdown__table-wrap {
+  margin: 0.8rem 0;
+  max-width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--color-border);
+  border-radius: 0.55rem;
+}
+
+.ai-markdown table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.82rem;
+}
+
+.ai-markdown th,
+.ai-markdown td {
+  padding: 0.45rem 0.65rem;
+  border-bottom: 1px solid var(--color-border);
+  text-align: left;
+  vertical-align: top;
+}
+
+.ai-markdown th {
+  background: #f8fafc;
+  color: #0f172a;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.ai-markdown tr:last-child td {
+  border-bottom: 0;
+}
+
+.ai-markdown img {
+  max-width: 100%;
+  height: auto;
+  border-radius: 0.5rem;
+}
+
+.ai-markdown input[type='checkbox'] {
+  margin-right: 0.35rem;
+  vertical-align: middle;
+}

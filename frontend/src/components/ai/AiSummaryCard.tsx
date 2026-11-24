@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import type { AiSummaryData } from '../../services/aiReportService'
+import { AiReportSummaryDisclaimer } from './AiReportSummaryDisclaimer'
 
 interface Props {
   summary: AiSummaryData | null
@@ -69,14 +70,6 @@ export function AiSummaryCard({ summary, loading, onReanalyze }: Props) {
             </button>
           ))}
         </div>
-      </div>
-
-      {/* Mandatory Advisory Disclaimer */}
-      <div className="p-3.5 rounded-2xl bg-blue-50/70 border border-blue-100/80 text-blue-900 text-xs flex items-start gap-2.5">
-        <span className="text-base flex-shrink-0 mt-0.5">ℹ️</span>
-        <p className="leading-relaxed font-medium">
-          <strong>Advisory Notice:</strong> {summary.disclaimer}
-        </p>
       </div>
 
       {/* Executive Overview */}
@@ -158,6 +151,9 @@ export function AiSummaryCard({ summary, loading, onReanalyze }: Props) {
           </div>
         )}
       </div>
+
+      {/* Mandatory Advisory Disclaimer */}
+      <AiReportSummaryDisclaimer className="mt-2" />
     </div>
   )
 }

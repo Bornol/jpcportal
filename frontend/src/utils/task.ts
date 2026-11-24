@@ -122,6 +122,19 @@ export function deadlineLabel(value: string | null | undefined): string {
   return `Overdue by ${overdue} day${overdue === 1 ? '' : 's'}`
 }
 
+/**
+ * Display name for a task assignment.
+ *
+ * The API returns the employee's composed full name (first, middle if present,
+ * last, suffix if present) through the assignment's `employee` relationship.
+ * Never expose the internal database id when the record is missing.
+ */
+export function assignmentLabel(assignment: {
+  employee?: { name?: string | null } | null
+}): string {
+  return assignment.employee?.name?.trim() || 'Unknown Employee'
+}
+
 /** Short month name (e.g. `Aug 2026`) for grouping monthly progress. */
 export function monthLabel(value: string | number | Date): string {
   const date = value instanceof Date ? value : new Date(value)

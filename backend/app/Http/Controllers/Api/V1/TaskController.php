@@ -26,7 +26,7 @@ class TaskController extends Controller
     {
         $this->authorize('viewAny', Task::class);
 
-        $query = Task::query()->with(['department', 'assignments']);
+        $query = Task::query()->with(['department', 'assignments.employee']);
 
         $allowedSorts = ['created_at', 'updated_at', 'due_date', 'priority', 'status', 'title'];
         $sort = in_array($request->input('sort'), $allowedSorts, true) ? $request->input('sort') : 'created_at';
@@ -126,7 +126,7 @@ class TaskController extends Controller
     {
         $this->authorize('view', $task);
 
-        return ApiResponse::success('Task retrieved successfully', new TaskResource($task->load(['annualPlan', 'departmentPlan', 'departmentTarget', 'employeeTarget', 'assignments.reviews', 'assignments.submissions.attachments', 'assignments.submissions.submittedBy', 'progress', 'reviews'])));
+        return ApiResponse::success('Task retrieved successfully', new TaskResource($task->load(['annualPlan', 'departmentPlan', 'departmentTarget', 'employeeTarget', 'assignments.employee', 'assignments.reviews', 'assignments.submissions.attachments', 'assignments.submissions.submittedBy', 'progress', 'reviews'])));
     }
 
     public function update(UpdateTaskRequest $request, Task $task, TaskService $service): JsonResponse
@@ -135,7 +135,7 @@ class TaskController extends Controller
 
         $task = $service->updateTask($task, $request->validated(), $request->user());
 
-        return ApiResponse::success('Task updated successfully', new TaskResource($task));
+        return ApiResponse::success('Task updated successfully', new TaskResource($task->load('assignments.employee')));
     }
 
     public function destroy(Task $task): JsonResponse
@@ -151,7 +151,7 @@ class TaskController extends Controller
         $this->authorize('update', $task);
         $task = $service->cancelTask($task, $request->user());
 
-        return ApiResponse::success('Task cancelled successfully', new TaskResource($task));
+        return ApiResponse::success('Task cancelled successfully', new TaskResource($task->load('assignments.employee')));
     }
 
     public function summary(Request $request): JsonResponse
@@ -231,7 +231,7 @@ class TaskController extends Controller
 
         $query = Task::query()
             ->whereHas('assignments', fn ($q) => $q->where('employee_id', $employee->id))
-            ->with('assignments', 'department');
+            ->with('assignments.employee', 'department');
 
         $perPage = min((int) $request->input('per_page', 15), 100);
         $tasks = $query->paginate($perPage);
@@ -296,7 +296,7 @@ class TaskController extends Controller
 
         $query = Task::query()
             ->whereHas('assignments', fn ($q) => $q->where('employee_id', $employee->id))
-            ->with('assignments', 'department')
+            ->with('assignments.employee', 'department')
             ->with('progress');
 
         $perPage = min((int) $request->input('per_page', 15), 100);

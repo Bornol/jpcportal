@@ -1,7 +1,7 @@
 ﻿import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ShieldCheck } from 'lucide-react'
 import { JpcAideLogo, JPC_AIDE_NAME, JPC_AIDE_TAGLINE } from '../../components/ai/JpcAideLogo'
-import { formatAssistantContent } from '../../utils/ai/formatAssistantContent'
+import { AiMarkdown } from '../../components/ai/AiMarkdown'
 import { getApiErrorMessage } from '../../utils/apiError'
 import {
   AI_LANGUAGE_OPTIONS,
@@ -367,7 +367,7 @@ export default function AdminAiAssistantPage() {
               const isUser = message.role === 'user'
               return (
                 <div key={String(message.id)} className={`flex ${isUser ? 'justify-end' : 'justify-start'}`}>
-                  <div className={`max-w-[92%] rounded-2xl px-4 py-3 shadow-sm sm:max-w-[82%] ${isUser ? 'rounded-br-md bg-blue-600 text-white' : 'rounded-bl-md border border-slate-200 bg-white text-slate-800'}`}>
+                  <div className={`min-w-0 max-w-[92%] rounded-2xl px-4 py-3 shadow-sm sm:max-w-[82%] ${isUser ? 'rounded-br-md bg-blue-600 text-white' : 'rounded-bl-md border border-slate-200 bg-white text-slate-800'}`}>
                     {!isUser && (
                       <div className="mb-2 flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wide text-indigo-700">
                         <JpcAideLogo size={14} />
@@ -376,7 +376,11 @@ export default function AdminAiAssistantPage() {
                       </div>
                     )}
                     {isUser && <div className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-blue-100">Admin</div>}
-                    <div className="whitespace-pre-wrap text-sm leading-6">{formatAssistantContent(message.content)}</div>
+                    {isUser ? (
+                      <div className="whitespace-pre-wrap break-words text-sm leading-6">{message.content}</div>
+                    ) : (
+                      <AiMarkdown content={message.content} />
+                    )}
                     <div className={`mt-2 text-[11px] ${isUser ? 'text-blue-100' : 'text-slate-400'}`}>{formatDate(message.created_at)}</div>
                   </div>
                 </div>

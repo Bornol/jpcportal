@@ -4,19 +4,25 @@ namespace App\Http\Controllers\Api\V1\Employee;
 
 use App\Enums\AiMessageRole;
 use App\Http\Controllers\Controller;
+use App\Http\Resources\Ai\AiChatAttachmentResource;
 use App\Http\Resources\Ai\AiChatMessageResource;
 use App\Http\Resources\Ai\AiConversationResource;
+use App\Models\AiChatAttachment;
 use App\Models\AiChatConversation;
 use App\Models\AiChatMessage;
 use App\Services\AI\AiAssistantScopeGuard;
 use App\Services\AI\AiAssistantUsageService;
+use App\Services\AI\AiChatAttachmentService;
 use App\Services\AI\AiChatSummaryService;
 use App\Services\AI\EmployeeAiAssistantService;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class EmployeeAiAssistantController extends Controller
 {
@@ -25,6 +31,7 @@ class EmployeeAiAssistantController extends Controller
         private readonly AiChatSummaryService $summaryService,
         private readonly AiAssistantScopeGuard $scopeGuard,
         private readonly AiAssistantUsageService $usageService,
+        private readonly AiChatAttachmentService $attachmentService,
     ) {}
 
     public function usage(Request $request): JsonResponse
@@ -37,24 +44,50 @@ class EmployeeAiAssistantController extends Controller
 
     public function chat(Request $request): JsonResponse
     {
+        $maxAttachments = max(1, (int) config('ai_chat_attachments.max_attachments', 5));
+        $maxLinks = max(1, (int) config('ai_chat_attachments.max_links', 5));
+        $maxFileKb = max(1, (int) config('ai_chat_attachments.max_file_size_kb', 20480));
+        $allowedExtensions = implode(',', (array) config('ai_chat_attachments.allowed_extensions', []));
+
         $validated = $request->validate([
             'conversation_id' => ['nullable', 'integer', 'exists:ai_chat_conversations,id'],
-            'message' => ['required', 'string', 'min:1', 'max:4000'],
+            'message' => ['nullable', 'string', 'max:4000'],
             'language_preference' => ['nullable', 'string', 'in:auto,english,filipino,tagalog,taglish'],
+            'attachments' => ['sometimes', 'array', 'max:'.$maxAttachments],
+            'attachments.*' => ['file', 'max:'.$maxFileKb, 'extensions:'.$allowedExtensions],
+            'links' => ['sometimes', 'array', 'max:'.$maxLinks],
+            'links.*' => ['string', 'max:2048', 'url:http,https'],
         ]);
 
         $user = $request->user();
-        $message = trim($validated['message']);
+        $message = trim((string) ($validated['message'] ?? ''));
         $conversationId = isset($validated['conversation_id']) ? (int) $validated['conversation_id'] : null;
+        $links = array_values(array_filter((array) ($validated['links'] ?? []), fn ($link) => is_string($link) && trim($link) !== ''));
+        $files = $request->file('attachments', []);
+        $files = is_array($files) ? array_values(array_filter($files)) : [$files];
+
+        if ($message === '' && $files === [] && $links === []) {
+            throw ValidationException::withMessages([
+                'message' => 'Enter a message, attach a file, or share a link.',
+            ]);
+        }
+
+        // Validate every file's real MIME/extension/size before any file is
+        // stored so a bad item in a multi-file batch cannot leave a partial
+        // message behind.
+        foreach ($files as $index => $file) {
+            $this->attachmentService->validateFile($file, $index);
+        }
 
         // 1. Backend scope guard — blocked/invalid requests do NOT consume usage quota.
-        $refusal = $this->scopeGuard->check($user, $message);
+        $guardMessage = $message !== '' ? $message : implode(' ', $links);
+        $refusal = $this->scopeGuard->check($user, $guardMessage);
         if ($refusal !== null) {
             $conversation = $conversationId
                 ? AiChatConversation::findOrFail($conversationId)
                 : AiChatConversation::create([
                     'user_id' => $user->id,
-                    'title' => Str::limit(trim(preg_replace('/\s+/', ' ', $message) ?? $message), 60),
+                    'title' => $this->conversationTitle($message, $files, $links),
                     'is_archived' => false,
                 ]);
 
@@ -70,6 +103,9 @@ class EmployeeAiAssistantController extends Controller
                 'is_visible' => true,
             ]);
 
+            $this->attachmentService->attach($userMessage, $user, $files, $links);
+            $userMessage->load('attachments');
+
             $assistantMessage = $conversation->messages()->create([
                 'role' => AiMessageRole::Assistant,
                 'content' => $refusal,
@@ -83,7 +119,7 @@ class EmployeeAiAssistantController extends Controller
             if ($isFirstMessage) {
                 $placeholder = ['', 'new chat', 'new conversation', 'untitled', 'untitled conversation'];
                 if (in_array(mb_strtolower(trim((string) $conversation->title)), $placeholder, true)) {
-                    $conversation->title = Str::limit(trim(preg_replace('/\s+/', ' ', $message) ?? $message), 60);
+                    $conversation->title = $this->conversationTitle($message, $files, $links);
                 }
             }
             $conversation->forceFill(['updated_at' => now()])->save();
@@ -105,11 +141,16 @@ class EmployeeAiAssistantController extends Controller
             $conversationId,
             $message,
             $validated['language_preference'] ?? null,
+            $files,
+            $links,
         );
 
         $conversation = AiChatConversation::find($result['conversation_id']);
         $messageModel = $result['message'];
         $userMessageModel = $result['user_message'] ?? null;
+
+        $messageModel->loadMissing('attachments');
+        $userMessageModel?->loadMissing('attachments');
 
         return ApiResponse::success($result['ok'] ? 'Message processed successfully' : 'Message saved, but the AI assistant is unavailable', [
             'conversation_id' => $result['conversation_id'],
@@ -118,6 +159,29 @@ class EmployeeAiAssistantController extends Controller
             'user_message' => $userMessageModel ? new AiChatMessageResource($userMessageModel) : null,
             'ok' => (bool) ($result['ok'] ?? false),
         ]);
+    }
+
+    private function conversationTitle(string $message, array $files = [], array $links = []): string
+    {
+        $normalized = trim((string) preg_replace('/\s+/', ' ', $message));
+
+        if ($normalized !== '') {
+            return Str::limit($normalized, 60);
+        }
+
+        if ($links !== []) {
+            return 'Shared link';
+        }
+
+        if ($files !== []) {
+            $name = $files[0] instanceof \Illuminate\Http\UploadedFile
+                ? $files[0]->getClientOriginalName()
+                : 'attachment';
+
+            return Str::limit('Attachment: '.$name, 60);
+        }
+
+        return 'New Chat';
     }
 
     public function conversations(Request $request): JsonResponse
@@ -167,6 +231,7 @@ class EmployeeAiAssistantController extends Controller
         $this->assertOwner($request, $conversation);
 
         $messages = $conversation->messages()
+            ->with('attachments')
             ->where('is_visible', true)
             ->where('role', '!=', 'system')
             ->orderBy('id')
@@ -242,6 +307,42 @@ class EmployeeAiAssistantController extends Controller
         $this->summaryService->delete($request->user(), $summary);
 
         return ApiResponse::success('Summary deleted successfully');
+    }
+
+    public function showAttachment(Request $request, AiChatAttachment $attachment): JsonResponse
+    {
+        $this->assertAttachmentOwner($request, $attachment);
+
+        return ApiResponse::success('Attachment retrieved successfully', new AiChatAttachmentResource($attachment));
+    }
+
+    public function downloadAttachment(Request $request, AiChatAttachment $attachment): JsonResponse|StreamedResponse
+    {
+        $this->assertAttachmentOwner($request, $attachment);
+
+        if (! $attachment->storage_path) {
+            return ApiResponse::error('This attachment has no downloadable file.', null, 404);
+        }
+
+        $disk = Storage::disk((string) config('ai_chat_attachments.disk', 'local'));
+
+        if (! $disk->exists($attachment->storage_path)) {
+            return ApiResponse::error('Attachment file not found', null, 404);
+        }
+
+        return $disk->download($attachment->storage_path, $attachment->original_filename);
+    }
+
+    private function assertAttachmentOwner(Request $request, AiChatAttachment $attachment): void
+    {
+        $attachment->loadMissing('message.conversation');
+        $conversation = $attachment->message?->conversation;
+
+        abort_unless(
+            $conversation !== null && (int) $conversation->user_id === (int) $request->user()->id,
+            403,
+            'You are not allowed to access this attachment.',
+        );
     }
 
     private function assertOwner(Request $request, AiChatConversation $conversation): void

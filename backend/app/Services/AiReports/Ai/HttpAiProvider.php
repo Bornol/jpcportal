@@ -40,32 +40,58 @@ final class HttpAiProvider implements AiProvider
             throw new AiProviderConfigurationException('An API key is required for the configured OpenAI-compatible endpoint.');
         }
 
-        $candidateModels = array_values(array_unique(array_filter([
-            $request->model,
-            'gemini-3.5-flash-lite',
-            'gemini-3.1-flash-lite',
-            'gemini-2.5-flash-lite',
-            'gemini-flash-lite-latest',
-        ])));
+        $isGoogleEndpoint = str_contains($endpoint, 'generativelanguage')
+            || str_contains($endpoint, 'googleapis');
+
+        // Only use Gemini fallback model names when the endpoint actually
+        // belongs to Google. Sending them to Groq/OpenAI produced misleading
+        // "model does not exist" errors that masked the configured model.
+        $candidateModels = $isGoogleEndpoint
+            ? array_values(array_unique(array_filter([
+                $request->model,
+                'gemini-3.5-flash-lite',
+                'gemini-3.1-flash-lite',
+                'gemini-2.5-flash-lite',
+                'gemini-flash-lite-latest',
+            ])))
+            : array_values(array_unique(array_filter([$request->model])));
 
         $lastException = null;
 
         foreach ($candidateModels as $model) {
+            $payload = [
+                'model' => $model,
+                'messages' => [
+                    ['role' => 'system', 'content' => $system],
+                    ['role' => 'user', 'content' => $user],
+                ],
+                'temperature' => $request->temperature,
+                'max_tokens' => $request->maxTokens,
+            ];
+
+            if ($request->expectJson) {
+                $payload['response_format'] = ['type' => 'json_object'];
+            }
+
             try {
                 $response = $this->http->acceptJson()
                     ->when($token !== '', fn ($client) => $client->withToken($token))
                     ->when($apiKey !== '', fn ($client) => $client->withToken($apiKey))
                     ->timeout((int) config('ai_reports.ai.http.timeout', 60))
-                    ->post($endpoint, [
-                        'model' => $model,
-                        'messages' => [
-                            ['role' => 'system', 'content' => $system],
-                            ['role' => 'user', 'content' => $user],
-                        ],
-                        'temperature' => $request->temperature,
-                        'max_tokens' => $request->maxTokens,
-                        'response_format' => $request->expectJson ? ['type' => 'json_object'] : null,
-                    ]);
+                    ->post($endpoint, $payload);
+
+                // Some providers/models do not implement JSON mode. Retry the
+                // same model without response_format before giving up.
+                if ($request->expectJson
+                    && $response->status() === 400
+                    && str_contains(strtolower($response->body()), 'response_format')) {
+                    unset($payload['response_format']);
+                    $response = $this->http->acceptJson()
+                        ->when($token !== '', fn ($client) => $client->withToken($token))
+                        ->when($apiKey !== '', fn ($client) => $client->withToken($apiKey))
+                        ->timeout((int) config('ai_reports.ai.http.timeout', 60))
+                        ->post($endpoint, $payload);
+                }
 
                 if ($response->successful()) {
                     $decoded = $response->json();

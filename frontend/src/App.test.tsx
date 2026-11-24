@@ -43,6 +43,8 @@ const adminProfile: UserProfile = {
     // sidebar section is gated on these.
     'users.view',
     'activity_logs.view',
+    'calendar.view',
+    'calendar.manage',
   ],
   last_login_at: null,
 }
@@ -62,6 +64,7 @@ const employeeProfile: UserProfile = {
     'reports.view',
     'achievements.view',
     'notifications.view',
+    'calendar.view',
   ],
 }
 
@@ -413,6 +416,28 @@ function stubApi(profile: UserProfile | null) {
           json({ success: true, message: 'Platform status loaded', data: adminPlatformStatus }),
         )
       }
+      if (url.includes('/api/v1/calendar')) {
+        return Promise.resolve(
+          json({
+            success: true,
+            message: 'Unified calendar loaded',
+            data: {
+              events: [],
+              meta: { from: '2026-09-01', to: '2026-09-30', count: 0, timezone: 'Asia/Manila' },
+              filters: {
+                groups: {},
+                categories: {},
+                departments: [{ id: 1, name: 'Computer Science' }],
+                employees: [],
+                statuses: ['published'],
+                priorities: ['low', 'medium', 'high', 'urgent'],
+                can_manage: profile?.permissions.includes('calendar.manage') ?? false,
+                manageable_categories: ['school_event', 'regular_holiday', 'meeting', 'department_activity'],
+              },
+            },
+          }),
+        )
+      }
       if (url.includes('/api/v1/admin/calendar')) {
         return Promise.resolve(json({ success: true, message: 'Calendar loaded', data: adminCalendar }))
       }
@@ -717,7 +742,7 @@ describe('App', () => {
       ['/admin/employee-progress', 'Employee Progress'],
       ['/admin/task-monitoring', 'Task Monitoring'],
       ['/admin/report-monitoring', 'Report Monitoring'],
-      ['/admin/calendar', 'Institutional Calendar'],
+      ['/admin/calendar', 'Unified School Calendar'],
       ['/admin/achievements', 'Achievement & Badges'],
       ['/admin/notification-centre', /^Notifications$/],
       ['/admin/audit-trail', 'Audit Trail'],
@@ -734,19 +759,15 @@ describe('App', () => {
     }
   })
 
-  it('reports calendar categories the schema cannot provide', async () => {
+  it('renders the one unified calendar for the admin route', async () => {
     renderApp('/admin/calendar')
 
-    await findPageHeading('Institutional Calendar')
+    await findPageHeading('Unified School Calendar')
 
-    // No meetings/institutional-event/holiday tables exist, so the backend marks
-    // them unsupported and the page must say so instead of rendering a blank list.
-    await waitFor(() => {
-      expect(screen.getByText('Unavailable calendar categories')).toBeInTheDocument()
-    })
-    expect(
-      screen.getByText('No meetings table exists in this schema, so no meeting events can be listed.'),
-    ).toBeInTheDocument()
+    // The shared palette is the single source of truth for every role.
+    expect(screen.getAllByText('School Events').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('Holidays').length).toBeGreaterThan(0)
+    expect(screen.getByRole('tab', { name: 'Agenda' })).toBeInTheDocument()
   })
 
   it('shows the honest AI empty state on the AI insights page', async () => {

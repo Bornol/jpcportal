@@ -54,11 +54,11 @@ class AiReportController extends Controller
     {
         $this->authorize('update', $report);
 
-        $jobId = (string) $report->id;
+        $status = $this->analysis->queue($report, 'manual_request');
 
         return ApiResponse::success(
             'Report queued for AI/OCR processing',
-            ['job_id' => $jobId],
+            ['job_id' => (string) $report->id, 'status' => $status],
         );
     }
 

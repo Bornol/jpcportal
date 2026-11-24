@@ -174,6 +174,10 @@ final class Permissions
 
     public const SETTINGS_MANAGE = 'settings.manage';
 
+    public const CALENDAR_VIEW = 'calendar.view';
+
+    public const CALENDAR_MANAGE = 'calendar.manage';
+
     /**
      * Every permission in the system, keyed by its "module.group".
      *
@@ -310,6 +314,10 @@ final class Permissions
                 self::SETTINGS_VIEW => 'View Settings',
                 self::SETTINGS_MANAGE => 'Manage Settings',
             ],
+            'calendar' => [
+                self::CALENDAR_VIEW => 'View Unified School Calendar',
+                self::CALENDAR_MANAGE => 'Manage Calendar Events',
+            ],
         ];
     }
 
@@ -372,6 +380,8 @@ final class Permissions
             self::NOTIFICATIONS_MANAGE,
             self::ACTIVITY_LOGS_VIEW,
             self::ANALYTICS_VIEW,
+            self::CALENDAR_VIEW,
+            self::CALENDAR_MANAGE,
         ];
     }
 
@@ -420,6 +430,8 @@ final class Permissions
             self::NOTIFICATIONS_MANAGE,
             self::ACTIVITY_LOGS_VIEW,
             self::ANALYTICS_VIEW,
+            self::CALENDAR_VIEW,
+            self::CALENDAR_MANAGE,
         ];
     }
 
@@ -453,6 +465,7 @@ final class Permissions
             self::ACHIEVEMENTS_VIEW,
             self::BADGES_VIEW,
             self::NOTIFICATIONS_VIEW,
+            self::CALENDAR_VIEW,
         ];
     }
 

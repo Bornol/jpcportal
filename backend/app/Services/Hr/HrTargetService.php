@@ -155,7 +155,7 @@ class HrTargetService
 
         $original = $target->only([
             'title', 'description', 'target_value', 'target_unit',
-            'start_date', 'end_date', 'status', 'annual_plan_id',
+            'start_date', 'end_date', 'status', 'annual_plan_id', 'employee_id',
         ]);
 
         $planChanged = isset($data['annual_plan_id'])
@@ -164,6 +164,12 @@ class HrTargetService
         DB::transaction(function () use ($target, $data): void {
             if (array_key_exists('annual_plan_id', $data)) {
                 $target->annual_plan_id = (int) $data['annual_plan_id'];
+            }
+            // Admin institutional KPI editing may re-assign the responsible
+            // head. The HR form never sends this field, so its immutable
+            // employee contract is unchanged.
+            if (array_key_exists('employee_id', $data) && $data['employee_id'] !== null) {
+                $target->employee_id = (int) $data['employee_id'];
             }
             if (array_key_exists('title', $data)) {
                 $target->title = $data['title'];
