@@ -33,8 +33,8 @@ return Application::configure(basePath: dirname(__DIR__))
         // Trust all upstream proxies (Cloudflare, Render, Vercel).
         $middleware->trustProxies(at: '*');
 
-        // Global API rate limiting (Phase 1).
-        $middleware->throttleApi('60,1');
+        // Global API rate limiting (high enough for multi-widget dashboards).
+        $middleware->throttleApi('300,1');
 
         // Sanctum SPA/cookie authentication frontend requests.
         $middleware->statefulApi();

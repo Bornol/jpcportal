@@ -458,7 +458,7 @@ final class ReportAnalysisService
             ->where('report_id', $report->id)
             ->when($versionId, fn ($q) => $q->where('report_version_id', $versionId))
             ->with('reviewer:id,name,email')
-            ->orderByRaw("FIELD(severity, 'critical', 'high', 'medium', 'low')")
+            ->orderByRaw("CASE severity WHEN 'critical' THEN 1 WHEN 'high' THEN 2 WHEN 'medium' THEN 3 WHEN 'low' THEN 4 ELSE 5 END")
             ->get();
     }
 
