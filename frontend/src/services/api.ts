@@ -1,6 +1,14 @@
 import type { ApiResponse } from '../types/api'
 
-const API_BASE_URL: string = (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? '/api/v1'
+const configuredBase = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim()
+
+/**
+ * Resolves the API base URL.
+ * Uses VITE_API_BASE_URL when configured (allowing direct requests to the Render API
+ * without hitting Vercel Hobby's 10s proxy timeout during cold starts), and falls back
+ * to the same-origin '/api/v1' proxy path otherwise.
+ */
+const API_BASE_URL: string = configuredBase ? configuredBase.replace(/\/+$/, '') : '/api/v1'
 
 export class ApiError extends Error {
   readonly status: number
@@ -43,7 +51,10 @@ export async function ensureCsrfToken(): Promise<void> {
     return
   }
   try {
-    await fetch('/sanctum/csrf-cookie', { method: 'GET', credentials: 'include' })
+    const sanctumUrl = API_BASE_URL.startsWith('http')
+      ? `${new URL(API_BASE_URL).origin}/sanctum/csrf-cookie`
+      : '/sanctum/csrf-cookie'
+    await fetch(sanctumUrl, { method: 'GET', credentials: 'include' })
   } catch {
     // Network errors here surface on the actual request that follows.
   }
@@ -89,10 +100,28 @@ export async function apiRequest<T = unknown>(
     requestInit.body = isFormData ? body : JSON.stringify(body)
   }
 
-  let response: Response
-  try {
-    response = await fetch(`${API_BASE_URL}${path}`, requestInit)
-  } catch {
+  const maxAttempts = method === 'GET' && import.meta.env.MODE !== 'test' ? 3 : 1
+  let response: Response | null = null
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      const res = await fetch(`${API_BASE_URL}${path}`, requestInit)
+      if (attempt < maxAttempts && (res.status === 502 || res.status === 503 || res.status === 504)) {
+        await new Promise((resolve) => setTimeout(resolve, attempt * 1500))
+        continue
+      }
+      response = res
+      break
+    } catch {
+      if (attempt < maxAttempts) {
+        await new Promise((resolve) => setTimeout(resolve, attempt * 1500))
+        continue
+      }
+      throw new ApiError('Unable to reach the JPC Portal API. If the server was sleeping, please wait a few seconds and try again.', 0)
+    }
+  }
+
+  if (!response) {
     throw new ApiError('Unable to reach the JPC Portal API', 0)
   }
 

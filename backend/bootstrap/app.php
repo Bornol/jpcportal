@@ -3,6 +3,7 @@
 use App\Http\Middleware\CheckPermission;
 use App\Http\Middleware\CheckRole;
 use App\Http\Middleware\EnsureAiAssistantAccess;
+use App\Http\Middleware\EnsureCrossDomainSessionCookies;
 use App\Support\ApiResponse;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Auth\AuthenticationException;
@@ -29,11 +30,25 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware) {
-        // Global API rate limiting (Phase 1).
-        $middleware->throttleApi('60,1');
+        // Trust all upstream proxies (Cloudflare, Render, Vercel).
+        $middleware->trustProxies(at: '*');
+
+        // Global API rate limiting (high enough for multi-widget dashboards).
+        $middleware->throttleApi('300,1');
 
         // Sanctum SPA/cookie authentication frontend requests.
         $middleware->statefulApi();
+
+        // Exempt API routes from CSRF token verification so both same-origin proxies
+        // and cross-origin SPA requests can authenticate without cross-domain cookie reading blocks.
+        $middleware->validateCsrfTokens(except: [
+            'api/*',
+            'sanctum/csrf-cookie',
+        ]);
+
+        // Ensure session cookies are sent with SameSite=None and Partitioned in production
+        // so cross-origin SPA requests maintain authentication across domains.
+        $middleware->append(EnsureCrossDomainSessionCookies::class);
 
         // There is no server-rendered login route in this application: the SPA
         // posts to /api/v1/auth/login and there are no auth-protected web
