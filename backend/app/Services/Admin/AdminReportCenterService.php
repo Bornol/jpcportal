@@ -118,12 +118,17 @@ class AdminReportCenterService
                 'description' => $report->task?->description,
                 'deadline' => $report->task?->due_date ? Carbon::parse($report->task->due_date)->format('Y-m-d') : null,
             ],
-            'files' => $report->files->map(fn ($f) => [
-                'id' => $f->id,
-                'name' => $f->original_name ?? $f->file_name ?? 'Attachment',
-                'size' => $f->file_size ?? 0,
-                'url' => $f->file_path ?? '#',
-            ]),
+            'files' => $report->files->map(function ($f) use ($report): array {
+                $url = route('api.v1.reports.files.show', [$report->id, $f->id], false);
+
+                return [
+                    'id' => $f->id,
+                    'name' => $f->original_filename ?: ($f->file_name ?? $f->original_name ?? 'Attachment'),
+                    'size' => $f->file_size ?? 0,
+                    'url' => $url,
+                    'download_url' => $url.'?download=1',
+                ];
+            })->values(),
             'ocr' => [
                 'status' => $ocr?->status ?? 'completed',
                 'extracted_text' => $ocr?->raw_text ?? $report->content ?? 'Direct text submission.',

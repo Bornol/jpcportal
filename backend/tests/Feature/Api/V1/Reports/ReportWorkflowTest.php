@@ -7,6 +7,7 @@ use App\Models\Department;
 use App\Models\Employee;
 use App\Models\Position;
 use App\Models\Report;
+use App\Models\ReportFile;
 use App\Models\ReportReviewComment;
 use App\Models\ReportVersion;
 use App\Models\Role;
@@ -14,6 +15,8 @@ use App\Models\Task;
 use App\Models\TaskAssignment;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Storage;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
 
@@ -34,6 +37,7 @@ class ReportWorkflowTest extends TestCase
         parent::setUp();
 
         $this->seed(\Database\Seeders\RolePermissionSeeder::class);
+        Storage::fake('public');
 
         $adminRole = \App\Models\Role::where('name', 'admin')->firstOrFail();
         $deptHeadRole = \App\Models\Role::where('name', 'department_head')->firstOrFail();
@@ -247,5 +251,67 @@ class ReportWorkflowTest extends TestCase
         $timelineRes = $this->getJson("/api/v1/reports/{$reportId}/timeline");
         $timelineRes->assertStatus(200)
             ->assertJsonPath('success', true);
+    }
+
+    public function test_workflow_attachments_are_linked_to_the_current_report_version(): void
+    {
+        Sanctum::actingAs($this->employeeUser);
+
+        $create = $this->postJson('/api/v1/reports', [
+            'task_id' => $this->task->id,
+            'title' => 'Syllabus with attached draft',
+            'content' => 'Initial syllabus draft.',
+            'file' => UploadedFile::fake()->create('draft-syllabus.pdf', 64, 'application/pdf'),
+        ])->assertCreated();
+
+        $reportId = (int) $create->json('data.id');
+        $v1 = ReportVersion::where('report_id', $reportId)->where('version_number', 1)->sole();
+        $draftFile = ReportFile::where('report_id', $reportId)
+            ->where('original_filename', 'draft-syllabus.pdf')
+            ->sole();
+
+        $this->assertSame((int) $v1->id, (int) $draftFile->report_version_id);
+        $this->assertSame($reportId, (int) $draftFile->report_id);
+        $this->assertSame('public', $draftFile->storage_disk);
+        $this->assertNotNull($draftFile->stored_filename);
+        $this->assertSame($this->employeeUser->id, (int) $draftFile->uploaded_by);
+        Storage::disk('public')->assertExists($draftFile->file_path);
+
+        $this->postJson("/api/v1/reports/{$reportId}/submit", [
+            'notes' => 'Ready for review.',
+            'file' => UploadedFile::fake()->create('final-syllabus.pdf', 80, 'application/pdf'),
+        ])->assertOk()->assertJsonPath('data.status', 'under_review');
+
+        $submitFile = ReportFile::where('report_id', $reportId)
+            ->where('original_filename', 'final-syllabus.pdf')
+            ->sole();
+
+        $this->assertSame((int) $v1->id, (int) $submitFile->report_version_id);
+        $this->assertDatabaseCount('report_versions', 1);
+        $this->assertDatabaseCount('report_files', 2);
+
+        Sanctum::actingAs($this->deptHead);
+        $this->postJson("/api/v1/reports/{$reportId}/request-revision", [
+            'reason' => 'Add the missing laboratory schedule.',
+        ])->assertOk()->assertJsonPath('data.status', 'revision_required');
+
+        Sanctum::actingAs($this->employeeUser);
+        $this->postJson("/api/v1/reports/{$reportId}/revision", [
+            'title' => 'Syllabus v2',
+            'content' => 'Laboratory schedule added.',
+            'change_summary' => 'Added week 9 lab exercises.',
+            'file' => UploadedFile::fake()->create('revised-syllabus.pdf', 96, 'application/pdf'),
+        ])->assertOk()->assertJsonPath('data.version', 2);
+
+        $v2 = ReportVersion::where('report_id', $reportId)->where('version_number', 2)->sole();
+        $revisedFile = ReportFile::where('report_id', $reportId)
+            ->where('original_filename', 'revised-syllabus.pdf')
+            ->sole();
+
+        $this->assertSame((int) $v2->id, (int) $revisedFile->report_version_id);
+        $this->assertSame($reportId, (int) $revisedFile->report_id);
+        Storage::disk('public')->assertExists($revisedFile->file_path);
+        $this->assertDatabaseCount('report_versions', 2);
+        $this->assertDatabaseCount('report_files', 3);
     }
 }

@@ -98,7 +98,7 @@ function Chevron({ expanded }: { expanded: boolean }) {
 
 function PermissionCode({ permission }: { permission: PermissionItem }) {
   return (
-    <code className="block font-mono text-[11px] leading-tight text-slate-400 truncate">
+    <code className="block text-[11px] leading-tight text-slate-400 truncate">
       {permission.name}
     </code>
   )

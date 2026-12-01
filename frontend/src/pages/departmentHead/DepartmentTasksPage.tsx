@@ -92,7 +92,7 @@ export default function DepartmentTasksPage() {
             >
               <div className="space-y-1.5 flex-1 min-w-0">
                 <div className="flex items-center gap-2 flex-wrap">
-                  <span className="font-mono text-xs text-gray-400 font-bold">{t.task_code}</span>
+                  <span className="text-xs text-gray-400 font-bold">{t.task_code}</span>
                   <span className={`text-xs px-2 py-0.5 rounded-md font-semibold ${t.priority === 'urgent' ? 'bg-red-100 text-red-700' : (t.priority === 'high' ? 'bg-orange-100 text-orange-700' : 'bg-gray-100 text-gray-700')}`}>
                     {t.priority.toUpperCase()}
                   </span>

@@ -2,10 +2,13 @@
 
 namespace Tests\Feature\Api\V1\Employee;
 
+use App\Enums\ReportStatus;
 use App\Enums\Role;
 use App\Models\Department;
 use App\Models\Employee;
 use App\Models\Report;
+use App\Models\ReportFile;
+use App\Models\ReportVersion;
 use App\Models\Role as RoleModel;
 use App\Models\Task;
 use App\Models\TaskAssignment;
@@ -13,7 +16,9 @@ use App\Models\User;
 use App\Services\Reports\EmployeeReportSummaryService;
 use Database\Seeders\RolePermissionSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
 /**
@@ -41,6 +46,7 @@ class EmployeeReportSubmissionTest extends TestCase
 
         $this->seed(RolePermissionSeeder::class);
         Queue::fake();
+        Storage::fake('public');
 
         $this->mock(EmployeeReportSummaryService::class, function ($mock) {
             $mock->shouldReceive('generate')->andReturn([
@@ -93,6 +99,11 @@ class EmployeeReportSubmissionTest extends TestCase
             'challenges_encountered' => 'No blockers encountered.',
             'next_plans' => 'Print and distribute the reviewed materials.',
         ];
+    }
+
+    private function pdf(string $name, int $kilobytes = 64): UploadedFile
+    {
+        return UploadedFile::fake()->create($name, $kilobytes, 'application/pdf');
     }
 
     public function test_a_valid_report_can_be_created_and_submitted_without_attachments(): void
@@ -158,5 +169,195 @@ class EmployeeReportSubmissionTest extends TestCase
             ])
             ->assertJsonPath('errors.report_type.0', 'Report type is required.')
             ->assertJsonPath('errors.next_plans.0', 'Next plans are required.');
+    }
+
+    public function test_employee_creates_report_with_pdf_attachment(): void
+    {
+        $payload = $this->validPayload();
+        $payload['attachments'] = [$this->pdf('supporting-report.pdf')];
+
+        $response = $this->postJson('/api/v1/employee/reports', $payload)
+            ->assertCreated()
+            ->assertJsonPath('data.report.status', 'draft');
+
+        $reportId = (int) $response->json('data.report.id');
+
+        $version = ReportVersion::where('report_id', $reportId)->sole();
+        $file = ReportFile::where('report_id', $reportId)->sole();
+
+        $this->assertSame(1, (int) $version->version_number);
+        $this->assertSame((int) $version->id, (int) $file->report_version_id);
+        $this->assertSame($reportId, (int) $file->report_id);
+        $this->assertSame('supporting-report.pdf', $file->original_filename);
+        $this->assertSame('public', $file->storage_disk);
+        $this->assertSame('application/pdf', $file->mime_type);
+        $this->assertGreaterThan(0, (int) $file->file_size);
+        $this->assertSame(64, strlen((string) $file->checksum));
+        $this->assertSame($this->user->id, (int) $file->uploaded_by);
+        $this->assertNotNull($file->stored_filename);
+        Storage::disk('public')->assertExists($file->file_path);
+    }
+
+    public function test_employee_saves_draft_with_attachment(): void
+    {
+        $create = $this->postJson('/api/v1/employee/reports', [
+            'task_id' => $this->task->id,
+            'title' => 'Draft before evidence',
+        ])->assertCreated();
+
+        $reportId = (int) $create->json('data.report.id');
+
+        $this->putJson("/api/v1/employee/reports/{$reportId}", [
+            'title' => 'Draft with evidence',
+            'attachments' => [$this->pdf('draft-evidence.pdf', 48)],
+        ])->assertOk()->assertJsonPath('data.report.status', 'draft');
+
+        $version = ReportVersion::where('report_id', $reportId)->sole();
+        $file = ReportFile::where('report_id', $reportId)->sole();
+
+        $this->assertSame(1, (int) $version->version_number);
+        $this->assertSame((int) $version->id, (int) $file->report_version_id);
+        $this->assertSame($reportId, (int) $file->report_id);
+        $this->assertSame('draft-evidence.pdf', $file->original_filename);
+        Storage::disk('public')->assertExists($file->file_path);
+
+        $this->assertDatabaseCount('report_versions', 1);
+        $this->assertDatabaseCount('report_files', 1);
+    }
+
+    public function test_employee_submits_report_with_multiple_attachments(): void
+    {
+        $create = $this->postJson('/api/v1/employee/reports', [
+            'task_id' => $this->task->id,
+            'title' => 'Submission with evidence',
+        ])->assertCreated();
+
+        $reportId = (int) $create->json('data.report.id');
+
+        $payload = $this->validPayload();
+        $payload['attachments'] = [
+            $this->pdf('evidence.pdf', 96),
+            UploadedFile::fake()->create('notes.txt', 32, 'text/plain'),
+        ];
+
+        $this->postJson("/api/v1/employee/reports/{$reportId}/submit", $payload)
+            ->assertOk()
+            ->assertJsonPath('data.report.status', 'submitted');
+
+        $version = ReportVersion::where('report_id', $reportId)->sole();
+        $files = ReportFile::where('report_id', $reportId)->orderBy('id')->get();
+
+        $this->assertCount(2, $files);
+        foreach ($files as $file) {
+            $this->assertSame((int) $version->id, (int) $file->report_version_id);
+            $this->assertSame($reportId, (int) $file->report_id);
+            $this->assertNotNull($file->original_filename);
+            $this->assertNotNull($file->stored_filename);
+            $this->assertSame('public', $file->storage_disk);
+            $this->assertNotNull($file->file_path);
+            $this->assertNotNull($file->mime_type);
+            $this->assertGreaterThan(0, (int) $file->file_size);
+            $this->assertSame(64, strlen((string) $file->checksum));
+            $this->assertSame($this->user->id, (int) $file->uploaded_by);
+            Storage::disk('public')->assertExists($file->file_path);
+        }
+
+        $this->assertDatabaseCount('report_versions', 1);
+    }
+
+    public function test_invalid_attachment_is_rejected_before_any_report_is_written(): void
+    {
+        $payload = $this->validPayload();
+        $payload['attachments'] = [UploadedFile::fake()->create('malware.exe', 16)];
+
+        $this->postJson('/api/v1/employee/reports', $payload)
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('attachments.0');
+
+        $this->assertDatabaseCount('reports', 0);
+        $this->assertDatabaseCount('report_versions', 0);
+        $this->assertDatabaseCount('report_files', 0);
+    }
+
+    public function test_failed_submission_rolls_back_attachments_and_deletes_stored_files(): void
+    {
+        $create = $this->postJson('/api/v1/employee/reports', [
+            'task_id' => $this->task->id,
+            'title' => 'Incomplete draft',
+        ])->assertCreated();
+
+        $reportId = (int) $create->json('data.report.id');
+
+        $this->postJson("/api/v1/employee/reports/{$reportId}/submit", [
+            'attachments' => [$this->pdf('incomplete-evidence.pdf')],
+        ])->assertStatus(422)->assertJsonValidationErrors('report_description');
+
+        $report = Report::findOrFail($reportId);
+        $this->assertSame('draft', $report->status?->value ?? (string) $report->status);
+
+        $this->assertDatabaseCount('report_versions', 0);
+        $this->assertDatabaseCount('report_files', 0);
+        $this->assertSame([], Storage::disk('public')->allFiles("reports/{$reportId}"));
+    }
+
+    public function test_employee_cannot_upload_attachment_to_another_employees_report(): void
+    {
+        $otherRole = RoleModel::query()->where('name', Role::Employee->value)->firstOrFail();
+        $otherUser = User::factory()->create(['role_id' => $otherRole->id]);
+        Employee::factory()->create(['user_id' => $otherUser->id]);
+
+        $create = $this->postJson('/api/v1/employee/reports', $this->validPayload())->assertCreated();
+        $reportId = (int) $create->json('data.report.id');
+
+        $payload = $this->validPayload();
+        $payload['attachments'] = [$this->pdf('not-mine.pdf')];
+
+        $this->actingAs($otherUser, 'sanctum')
+            ->postJson("/api/v1/employee/reports/{$reportId}/submit", $payload)
+            ->assertNotFound();
+
+        $this->assertDatabaseCount('report_files', 0);
+        $this->assertDatabaseCount('report_versions', 0);
+    }
+
+    public function test_employee_can_revise_and_resubmit_with_attachments(): void
+    {
+        $payload = $this->validPayload();
+        $payload['attachments'] = [$this->pdf('initial-evidence.pdf')];
+
+        $create = $this->postJson('/api/v1/employee/reports', $payload)->assertCreated();
+        $reportId = (int) $create->json('data.report.id');
+
+        $this->postJson("/api/v1/employee/reports/{$reportId}/submit")
+            ->assertOk()
+            ->assertJsonPath('data.report.status', 'submitted');
+
+        $report = Report::findOrFail($reportId);
+        $report->forceFill(['status' => ReportStatus::RevisionRequired])->save();
+
+        $this->postJson("/api/v1/employee/reports/{$reportId}/revision", [
+            'revision_notes' => 'Please attach the corrected figures.',
+        ])->assertOk();
+
+        $this->assertSame(2, (int) Report::findOrFail($reportId)->version);
+        // The current-version snapshot is reused rather than duplicated.
+        $this->assertDatabaseCount('report_versions', 1);
+
+        $resubmit = $this->validPayload();
+        $resubmit['attachments'] = [$this->pdf('revised-evidence.pdf', 72)];
+
+        $this->postJson("/api/v1/employee/reports/{$reportId}/submit", $resubmit)
+            ->assertOk()
+            ->assertJsonPath('data.report.status', 'submitted');
+
+        $versions = ReportVersion::where('report_id', $reportId)->orderBy('version_number')->get();
+        $files = ReportFile::where('report_id', $reportId)->orderBy('id')->get();
+
+        $this->assertCount(2, $versions);
+        $this->assertCount(2, $files);
+        $this->assertSame((int) $versions[0]->id, (int) $files[0]->report_version_id);
+        $this->assertSame((int) $versions[1]->id, (int) $files[1]->report_version_id);
+        $this->assertSame('initial-evidence.pdf', $files[0]->original_filename);
+        $this->assertSame('revised-evidence.pdf', $files[1]->original_filename);
     }
 }

@@ -10,6 +10,23 @@
  * legacy neutral surfaces are retinted centrally in `src/index.css`.
  */
 
+/**
+ * One font stack for the entire portal. `font-sans` and `font-mono` intentionally
+ * resolve to the same family so code-like labels, table identifiers and chat
+ * messages never introduce a second typeface. The CSS custom property in
+ * `src/index.css` mirrors this list.
+ */
+const fontStack = [
+  'Inter',
+  'ui-sans-serif',
+  'system-ui',
+  '-apple-system',
+  'Segoe UI',
+  'Helvetica Neue',
+  'Arial',
+  'sans-serif',
+]
+
 /** @type {import('tailwindcss').Config} */
 export default {
   content: ['./index.html', './src/**/*.{js,ts,jsx,tsx}'],
@@ -54,17 +71,10 @@ export default {
         line: '#e2e8f0',
       },
       fontFamily: {
-        // The hand-written design system in src/index.css already declares this stack
-        // as --font; reuse it so Tailwind and CSS output stay typographically identical.
-        sans: [
-          'Segoe UI',
-          'system-ui',
-          '-apple-system',
-          'Helvetica Neue',
-          'Arial',
-          'sans-serif',
-        ],
-        mono: ['ui-monospace', 'SFMono-Regular', 'Menlo', 'Consolas', 'monospace'],
+        // One stack for every utility. `font-mono` is kept as an alias only so
+        // existing class names keep working without changing the typeface.
+        sans: fontStack,
+        mono: fontStack,
       },
       borderRadius: {
         jpc: '10px',

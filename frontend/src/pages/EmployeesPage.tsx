@@ -704,7 +704,7 @@ export default function EmployeesPage({ embedded = false }: { embedded?: boolean
                       {row.name}
                     </button>
                   </Td>
-                  <Td className="font-mono text-xs">{row.employee_number}</Td>
+                  <Td className="text-xs">{row.employee_number}</Td>
                   <Td>{row.email ?? <span className="text-slate-400">—</span>}</Td>
                   <Td>{row.department ?? '—'}</Td>
                   <Td>{row.position ?? '—'}</Td>
@@ -874,7 +874,7 @@ function DuplicateNameWarning({ matches }: { matches: HrDuplicateNameMatch[] }) 
           <li key={match.id} className="text-xs text-amber-900">
             <span className="font-semibold">{match.full_name}</span>
             {' · Employee ID '}
-            <span className="font-mono">{match.employee_number}</span>
+            <span>{match.employee_number}</span>
             {' · '}
             {match.department ?? 'No department'}
             {match.email ? ` · ${match.email}` : ''}

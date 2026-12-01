@@ -4,12 +4,14 @@ namespace App\Http\Controllers\Api\V1\Admin;
 
 use App\Enums\AiInsightType;
 use App\Http\Controllers\Controller;
+use App\Services\Admin\AdminExecutiveDashboardService;
 use App\Services\Admin\AdminInsightService;
 use App\Services\AI\AiInsightService;
 use App\Services\AiReports\Ai\Exceptions\AiProviderConfigurationException;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use InvalidArgumentException;
 use Throwable;
 
 /**
@@ -26,6 +28,7 @@ class AdminInsightController extends Controller
     public function __construct(
         private readonly AdminInsightService $service,
         private readonly AiInsightService $generator,
+        private readonly AdminExecutiveDashboardService $dashboardService,
     ) {}
 
     public function index(Request $request): JsonResponse
@@ -43,6 +46,46 @@ class AdminInsightController extends Controller
         $data['options'] = $this->service->options();
 
         return ApiResponse::success('AI insights loaded successfully.', $data);
+    }
+
+    /**
+     * Generate an institution-wide AI executive insight from the same live
+     * metrics used by the Executive Report. Technical failures are logged for
+     * monitoring but reported to the caller with a neutral message — the
+     * Executive Report must never display provider or API details.
+     */
+    public function generateExecutive(Request $request): JsonResponse
+    {
+        try {
+            $dashboard = $this->dashboardService->getDashboard();
+            $insight = $this->generator->generateExecutiveInsight([
+                'institution' => $dashboard['institution'],
+                'kpis' => $dashboard['kpis'],
+                'department_performance' => $dashboard['department_performance'],
+                'critical_alerts' => $dashboard['critical_alerts'],
+            ], $request->user());
+        } catch (AiProviderConfigurationException $e) {
+            report($e);
+
+            return ApiResponse::error('AI insight generation is currently unavailable.', [], 503);
+        } catch (InvalidArgumentException $e) {
+            return ApiResponse::error($e->getMessage(), [], 422);
+        } catch (Throwable $e) {
+            report($e);
+
+            return ApiResponse::error('AI insight generation is currently unavailable.', [], 503);
+        }
+
+        return ApiResponse::success('AI-generated executive insight created. Human verification is required before administrative action.', [
+            'insight' => [
+                'id' => $insight->id,
+                'type' => $insight->type?->value,
+                'content' => $insight->content,
+                'generated_at' => $insight->generated_at?->toIso8601String(),
+            ],
+            'human_verification_required' => true,
+            'advisory_only' => true,
+        ], 201);
     }
 
     public function options(): JsonResponse

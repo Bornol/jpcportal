@@ -127,7 +127,7 @@ export function AiFindingsList({ findings, loading, canReview, onReviewFinding }
                   </div>
 
                   {f.confidence_score && (
-                    <span className="text-[11px] font-bold text-gray-400 font-mono">
+                    <span className="text-[11px] font-bold text-gray-400">
                       Confidence: {(f.confidence_score * 100).toFixed(0)}%
                     </span>
                   )}
@@ -139,8 +139,8 @@ export function AiFindingsList({ findings, loading, canReview, onReviewFinding }
                 </div>
 
                 {f.evidence && (
-                  <div className="p-3 bg-gray-50 rounded-xl border border-gray-100 font-mono text-[11px] text-gray-800">
-                    <strong className="block text-gray-400 font-sans text-[10px] uppercase mb-1">
+                  <div className="p-3 bg-gray-50 rounded-xl border border-gray-100 text-[11px] text-gray-800">
+                    <strong className="block text-gray-400 text-[10px] uppercase mb-1">
                       Evidence:
                     </strong>
                     {f.evidence}

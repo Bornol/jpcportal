@@ -43,7 +43,7 @@ export const AiForecastCard: React.FC<AiForecastCardProps> = ({ forecast }) => (
         <dl className="mt-3 space-y-1 text-xs text-gray-600">
           <div className="flex justify-between">
             <dt>Method</dt>
-            <dd className="font-mono">{forecast.method}</dd>
+            <dd>{forecast.method}</dd>
           </div>
           <div className="flex justify-between">
             <dt>Direction</dt>
@@ -75,7 +75,7 @@ export const AiTransparencyPanel: React.FC<AiTransparencyPanelProps> = ({ transp
   <section aria-label="How this score was calculated" className="bg-white rounded-2xl border border-gray-200 p-6 shadow-sm">
     <h2 className="text-sm font-bold text-gray-900 uppercase tracking-wider">How This Score Was Calculated</h2>
     <p className="mt-2 text-xs text-gray-600">{transparency.formula}</p>
-    <p className="mt-1 text-[11px] font-mono text-gray-500">
+    <p className="mt-1 text-[11px] text-gray-500">
       weights: {transparency.weights_source} &middot; version {transparency.calculation_version ?? '—'} &middot;{' '}
       {transparency.metrics_used} of {transparency.metrics_used + transparency.metrics_excluded} metrics included
     </p>

@@ -11,4 +11,5 @@ enum AiInsightType: string
     case REPORT_INSIGHT      = 'REPORT_INSIGHT';
     case TREND_INSIGHT       = 'TREND_INSIGHT';
     case ANOMALY_INSIGHT     = 'ANOMALY_INSIGHT';
+    case EXECUTIVE_INSIGHT   = 'EXECUTIVE_INSIGHT';
 }

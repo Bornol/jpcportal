@@ -3,7 +3,9 @@
 namespace App\Http\Controllers\Api\V1\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Models\Report;
 use App\Services\Admin\AdminMonitoringService;
+use App\Services\AiReports\ReportAnalysisService;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -19,7 +21,8 @@ use Illuminate\Http\Request;
 class AdminMonitoringController extends Controller
 {
     public function __construct(
-        private readonly AdminMonitoringService $service
+        private readonly AdminMonitoringService $service,
+        private readonly ReportAnalysisService $analysis,
     ) {}
 
     public function tasks(Request $request): JsonResponse
@@ -58,6 +61,9 @@ class AdminMonitoringController extends Controller
             'employee_id' => ['nullable', 'integer', 'exists:employees,id'],
             'task_id' => ['nullable', 'integer', 'exists:tasks,id'],
             'status' => ['nullable', 'string', 'max:30'],
+            // Legacy monitoring buttons send `late=1`; map it onto the same
+            // `status=late` bucket the service already understands.
+            'late' => ['nullable', 'boolean'],
             'ai_result' => ['nullable', 'string', 'in:scored,unscored'],
             'from_date' => ['nullable', 'date'],
             'to_date' => ['nullable', 'date'],
@@ -70,12 +76,53 @@ class AdminMonitoringController extends Controller
 
         return ApiResponse::success('Report monitoring loaded successfully.', [
             'items' => $paginator->items(),
+            'summary' => $this->service->reportSummary($filters),
             'meta' => [
                 'current_page' => $paginator->currentPage(),
                 'last_page' => $paginator->lastPage(),
                 'per_page' => $paginator->perPage(),
                 'total' => $paginator->total(),
             ],
+        ]);
+    }
+
+    /**
+     * Run validation against the configured AI provider and the report's real
+     * submitted content. This deliberately does not change report status,
+     * approvals or submission metadata.
+     */
+    public function validateReport(Request $request, Report $report): JsonResponse
+    {
+        $this->authorize('update', $report);
+
+        $filters = $request->validate([
+            'force' => ['nullable', 'boolean'],
+        ]);
+
+        try {
+            $result = $this->analysis->validate($report, (bool) ($filters['force'] ?? false));
+        } catch (\Throwable $e) {
+            return ApiResponse::error(
+                'AI Validation Unavailable',
+                ['detail' => substr($e->getMessage(), 0, 500)],
+                JsonResponse::HTTP_BAD_GATEWAY,
+            );
+        }
+
+        return ApiResponse::success('AI validation completed successfully.', $result);
+    }
+
+    /**
+     * Genuine validation history for one monitored report.
+     */
+    public function validationHistory(Request $request, Report $report): JsonResponse
+    {
+        $this->authorize('view', $report);
+
+        return ApiResponse::success('AI validation history loaded successfully.', [
+            'report_id' => $report->id,
+            'current' => $this->analysis->validation($report),
+            'history' => $this->analysis->validationHistory($report),
         ]);
     }
 

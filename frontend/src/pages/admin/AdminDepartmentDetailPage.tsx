@@ -74,7 +74,7 @@ export default function AdminDepartmentDetailPage() {
             <div key={e.id} className="py-3.5 flex justify-between items-center">
               <div>
                 <h4 className="font-bold text-sm text-gray-900">{e.name}</h4>
-                <p className="text-xs text-gray-400 font-mono">{e.employee_number} · {e.position}</p>
+                <p className="text-xs text-gray-400">{e.employee_number} · {e.position}</p>
               </div>
               <span className="text-xs px-2.5 py-0.5 rounded-full font-bold bg-emerald-100 text-emerald-800 uppercase">
                 {e.status}

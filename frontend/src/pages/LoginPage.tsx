@@ -1,5 +1,6 @@
-import { useState, type FormEvent } from 'react'
+import { useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Navigate, useLocation, useNavigate } from 'react-router-dom'
+import { ApiError } from '../services/api'
 import { useAuth } from '../auth/useAuth'
 import { homePathForRole, PATHS } from '../routes/paths'
 import { LOGIN_ROLES } from '../types/auth'
@@ -19,6 +20,65 @@ function isValidEmail(value: string): boolean {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim())
 }
 
+type LoginField = 'role' | 'email' | 'password'
+type FieldErrors = Partial<Record<LoginField, string>>
+
+function validateField(field: LoginField, value: string): string | undefined {
+  if (field === 'role') {
+    return value ? undefined : 'Please select your role.'
+  }
+  if (field === 'email') {
+    if (!value.trim()) return 'Email address is required.'
+    return isValidEmail(value) ? undefined : 'Please enter a valid email address.'
+  }
+  return value ? undefined : 'Password is required.'
+}
+
+/** Laravel sends validation messages as `{ field: ['message'] }`. */
+function firstMessage(value: unknown): string | undefined {
+  if (typeof value === 'string') return value
+  if (Array.isArray(value)) return firstMessage(value[0])
+  return undefined
+}
+
+function fieldErrorsFrom(details: unknown): FieldErrors {
+  if (!details || typeof details !== 'object') return {}
+
+  const source = details as Record<string, unknown>
+  const errors: FieldErrors = {}
+  ;(['role', 'email', 'password'] as const).forEach((field) => {
+    const message = firstMessage(source[field])
+    if (message) errors[field] = message
+  })
+
+  return errors
+}
+
+function FieldError({ id, children }: { id: string; children: ReactNode }) {
+  return (
+    <span className="auth-card__field-error" id={id} role="alert">
+      <svg
+        className="auth-card__field-error-icon"
+        viewBox="0 0 20 20"
+        width="14"
+        height="14"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+        focusable="false"
+      >
+        <circle cx="10" cy="10" r="8" />
+        <path d="M10 6v4.5" />
+        <path d="M10 14h.01" />
+      </svg>
+      <span>{children}</span>
+    </span>
+  )
+}
+
 export default function LoginPage() {
   const { user, loading, error, login, clearError } = useAuth()
   const navigate = useNavigate()
@@ -28,11 +88,11 @@ export default function LoginPage() {
   const [password, setPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
   const [submitting, setSubmitting] = useState(false)
-  const [fieldErrors, setFieldErrors] = useState<{
-    role?: string
-    email?: string
-    password?: string
-  }>({})
+  // State updates are not immediate enough to stop two clicks in the same tick.
+  const submittingRef = useRef(false)
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
+  // Account-state failures (for example a disabled account) have no field to mark.
+  const [accountError, setAccountError] = useState<string | null>(null)
 
   const from = (location.state as { from?: { pathname: string } } | null)?.from?.pathname
 
@@ -40,20 +100,26 @@ export default function LoginPage() {
     return <Navigate to={landingPath(user, from)} replace />
   }
 
-  function validate(): boolean {
-    const errors: { role?: string; email?: string; password?: string } = {}
+  function handleFieldChange(field: LoginField, value: string) {
+    setAccountError(null)
+    if (error) clearError()
+    setFieldErrors((previous) => {
+      if (!previous[field]) return previous
+      const next = validateField(field, value)
+      if (next === previous[field]) return previous
+      return { ...previous, [field]: next }
+    })
+  }
 
-    if (!role) {
-      errors.role = 'Please select your role.'
-    }
-    if (!email.trim()) {
-      errors.email = 'The email field is required.'
-    } else if (!isValidEmail(email)) {
-      errors.email = 'The email must be a valid email address.'
-    }
-    if (!password) {
-      errors.password = 'The password field is required.'
-    }
+  function validate(): boolean {
+    const errors: FieldErrors = {}
+    const roleError = validateField('role', role)
+    const emailError = validateField('email', email)
+    const passwordError = validateField('password', password)
+
+    if (roleError) errors.role = roleError
+    if (emailError) errors.email = emailError
+    if (passwordError) errors.password = passwordError
 
     setFieldErrors(errors)
     return Object.keys(errors).length === 0
@@ -61,27 +127,32 @@ export default function LoginPage() {
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (submitting) {
+    if (submittingRef.current) {
       return
     }
     if (error) clearError()
+    setAccountError(null)
     if (!validate()) {
       return
     }
+
+    submittingRef.current = true
     setSubmitting(true)
     try {
       const profile = await login(email.trim(), password, role)
       navigate(landingPath(profile, from), { replace: true })
-    } catch {
-      // Error message is exposed through the auth context.
+    } catch (e) {
+      // Keep the email for correction, but never leave a rejected password behind.
+      setPassword('')
+      const structured = fieldErrorsFrom(e instanceof ApiError ? e.details : undefined)
+      if (Object.keys(structured).length > 0) {
+        setFieldErrors(structured)
+      } else {
+        setAccountError(e instanceof ApiError && e.message ? e.message : 'Unable to sign in right now.')
+      }
     } finally {
+      submittingRef.current = false
       setSubmitting(false)
-    }
-  }
-
-  function clearFieldError(field: keyof typeof fieldErrors) {
-    if (fieldErrors[field]) {
-      setFieldErrors((prev) => ({ ...prev, [field]: undefined }))
     }
   }
 
@@ -105,9 +176,26 @@ export default function LoginPage() {
           <p className="auth-card__subtitle">Employee Progress Monitoring System</p>
         </div>
 
-        {error && (
-          <div className="auth-card__error" role="alert">
-            {error}
+        {accountError && (
+          <div className="auth-card__error" role="alert" aria-live="assertive">
+            <svg
+              className="auth-card__error-icon"
+              viewBox="0 0 20 20"
+              width="18"
+              height="18"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+              focusable="false"
+            >
+              <circle cx="10" cy="10" r="8" />
+              <path d="M10 6v4.5" />
+              <path d="M10 14h.01" />
+            </svg>
+            <span>{accountError}</span>
           </div>
         )}
 
@@ -138,8 +226,7 @@ export default function LoginPage() {
               value={role}
               onChange={(e) => {
                 setRole(e.target.value)
-                clearFieldError('role')
-                if (error) clearError()
+                handleFieldChange('role', e.target.value)
               }}
               aria-invalid={fieldErrors.role ? 'true' : 'false'}
               aria-describedby={fieldErrors.role ? 'login-role-error' : undefined}
@@ -155,9 +242,7 @@ export default function LoginPage() {
             </select>
           </div>
           {fieldErrors.role && (
-            <span className="auth-card__field-error" id="login-role-error" role="alert">
-              {fieldErrors.role}
-            </span>
+            <FieldError id="login-role-error">{fieldErrors.role}</FieldError>
           )}
         </div>
 
@@ -192,17 +277,14 @@ export default function LoginPage() {
               className={fieldErrors.email ? 'has-error' : ''}
               onChange={(e) => {
                 setEmail(e.target.value)
-                clearFieldError('email')
-                if (error) clearError()
+                handleFieldChange('email', e.target.value)
               }}
               aria-invalid={fieldErrors.email ? 'true' : 'false'}
               aria-describedby={fieldErrors.email ? 'login-email-error' : undefined}
             />
           </div>
           {fieldErrors.email && (
-            <span className="auth-card__field-error" id="login-email-error" role="alert">
-              {fieldErrors.email}
-            </span>
+            <FieldError id="login-email-error">{fieldErrors.email}</FieldError>
           )}
         </div>
 
@@ -235,8 +317,7 @@ export default function LoginPage() {
               className={fieldErrors.password ? 'has-error' : ''}
               onChange={(e) => {
                 setPassword(e.target.value)
-                clearFieldError('password')
-                if (error) clearError()
+                handleFieldChange('password', e.target.value)
               }}
               aria-invalid={fieldErrors.password ? 'true' : 'false'}
               aria-describedby={fieldErrors.password ? 'login-password-error' : undefined}
@@ -252,9 +333,7 @@ export default function LoginPage() {
             </button>
           </div>
           {fieldErrors.password && (
-            <span className="auth-card__field-error" id="login-password-error" role="alert">
-              {fieldErrors.password}
-            </span>
+            <FieldError id="login-password-error">{fieldErrors.password}</FieldError>
           )}
         </div>
 

@@ -59,7 +59,7 @@ export const PerformanceTrendChart: React.FC<PerformanceTrendChartProps> = ({ hi
               </div>
 
               <div className="mt-2">
-                <p className="text-xs font-mono font-extrabold text-gray-900">{point.score.toFixed(1)}%</p>
+                <p className="text-xs font-extrabold text-gray-900">{point.score.toFixed(1)}%</p>
                 <span className="text-[10px] text-gray-400 font-medium block truncate max-w-[80px]">
                   {point.rating}
                 </span>

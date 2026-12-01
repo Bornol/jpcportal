@@ -71,7 +71,7 @@ export const DataQualityScansPage: React.FC = () => {
               <tbody className="divide-y divide-slate-200 dark:divide-slate-700">
                 {scans.map((scan) => (
                   <tr key={scan.id} className="hover:bg-slate-50 dark:hover:bg-slate-700/40 transition-colors">
-                    <td className="py-3.5 px-4 font-mono font-bold text-slate-900 dark:text-white">
+                    <td className="py-3.5 px-4 font-bold text-slate-900 dark:text-white">
                       #{scan.id}
                     </td>
                     <td className="py-3.5 px-4 uppercase text-xs font-semibold text-slate-700 dark:text-slate-300">

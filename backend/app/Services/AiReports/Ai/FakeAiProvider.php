@@ -263,15 +263,33 @@ final class FakeAiProvider implements AiProvider
             ? 'fail'
             : (($overall < 0.7 || $highestSeverity >= 2) ? 'warning' : 'pass');
 
-        $explanation = [
+        $observations = [
             'Completeness is '.round($completeness * 100).'% ('.$this->presentSections($text).' of the expected sections detected).',
             'Requirement alignment is '.ucfirst(str_replace('_', ' ', $requirementMatch)).'.',
             'Detected '.$scan['count'].' reference format(s) in the document.',
         ];
 
         if ((new PromptInjectionGuard)->containsInstructionOverride($text)) {
-            $explanation[] = PromptInjectionGuard::containmentLabel();
+            $observations[] = PromptInjectionGuard::containmentLabel();
         }
+
+        $missingRequirements = [];
+        $recommendations = [];
+
+        foreach ($issues as $issue) {
+            if (in_array($issue['category'], ['MISSING_SECTION', 'MISSING_REFERENCE', 'REQUIREMENT_MISMATCH'], true)) {
+                $missingRequirements[] = $issue['finding'];
+            }
+
+            if ($issue['recommendation'] !== '') {
+                $recommendations[] = $issue['recommendation'];
+            }
+        }
+
+        $recommendations = array_values(array_unique(array_merge(
+            $recommendations,
+            $this->themeMatches($text, ['correct', 'resubmit', 'add', 'include', 'attach', 'verify', 'provide']),
+        )));
 
         return [
             'task_alignment_score' => $taskAlignment,
@@ -285,8 +303,10 @@ final class FakeAiProvider implements AiProvider
             'requirement_match' => $requirementMatch,
             'result' => $result,
             'confidence' => 0.9,
-            'explanation' => implode(' ', $explanation),
-            'recommendations' => array_slice($this->themeMatches($text, ['correct', 'resubmit', 'add', 'include', 'attach', 'verify', 'provide']), 0, 5),
+            'explanation' => implode(' ', $observations),
+            'missing_requirements' => array_slice(array_values(array_unique($missingRequirements)), 0, 20),
+            'observations' => array_slice($observations, 0, 20),
+            'recommendations' => array_slice($recommendations, 0, 20),
             'issues' => $issues,
         ];
     }

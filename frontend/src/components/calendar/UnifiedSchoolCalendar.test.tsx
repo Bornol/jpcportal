@@ -79,6 +79,7 @@ const events = [
     department_id: 2,
     status: 'in_progress',
     priority: 'high',
+    progress: 40,
     submission_status: 'not_submitted',
     assignment_start_date: iso(3),
     assignment_due_date: iso(14),
@@ -176,6 +177,10 @@ describe('UnifiedSchoolCalendar', () => {
     expect(within(dialog).getByText('Task deadline')).toBeInTheDocument()
     expect(within(dialog).getByText('High priority')).toBeInTheDocument()
     expect(within(dialog).getByText('Not Submitted')).toBeInTheDocument()
+    expect(within(dialog).getByText('Recorded progress')).toBeInTheDocument()
+    expect(within(dialog).getByText('40%')).toBeInTheDocument()
+    expect(within(dialog).getByText('Related task')).toBeInTheDocument()
+    expect(within(dialog).getByText('Task #9')).toBeInTheDocument()
     // Task events are read-only in the calendar; writes happen in the task module.
     expect(within(dialog).queryByRole('button', { name: /Edit/ })).toBeNull()
   })

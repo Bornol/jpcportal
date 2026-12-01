@@ -484,6 +484,7 @@ export interface EmployeeFile {
   file_size: number | null
   mime_type: string | null
   uploaded_at: string | null
+  view_url?: string | null
   download_url?: string | null
 }
 

@@ -79,7 +79,7 @@ export const KpiGrid: React.FC<KpiGridProps> = ({ kpis, metadata = {} }) => {
               {getStatusBadge(card.rate)}
             </div>
             <h4 className="text-xs font-semibold text-gray-500 uppercase tracking-wider">{card.title}</h4>
-            <p className="text-2xl font-extrabold text-gray-900 mt-1 font-mono">{card.rate.toFixed(1)}%</p>
+            <p className="text-2xl font-extrabold text-gray-900 mt-1">{card.rate.toFixed(1)}%</p>
           </div>
 
           <div className="mt-3 pt-2 border-t border-gray-100">

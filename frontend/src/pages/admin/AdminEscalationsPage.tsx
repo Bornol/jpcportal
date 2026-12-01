@@ -275,7 +275,7 @@ export default function AdminEscalationsPage() {
               <tbody className="divide-y divide-gray-100">
                 {items.map(esc => (
                   <tr key={esc.id} className="hover:bg-gray-50/70">
-                    <td className="px-4 py-3 font-mono text-xs font-bold text-gray-700 whitespace-nowrap">
+                    <td className="px-4 py-3 text-xs font-bold text-gray-700 whitespace-nowrap">
                       {esc.reference}
                     </td>
                     <td className="px-4 py-3 text-gray-800 whitespace-nowrap">

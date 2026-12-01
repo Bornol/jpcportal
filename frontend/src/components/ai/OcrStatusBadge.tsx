@@ -23,7 +23,7 @@ export function OcrStatusBadge({ status, confidence, characters }: Props) {
         OCR: {status.replace('_', ' ')}
       </span>
       {confidence !== null && confidence !== undefined && (
-        <span className="text-[11px] font-bold text-gray-500 font-mono">
+        <span className="text-[11px] font-bold text-gray-500">
           ({Math.round(confidence * 100)}% quality)
         </span>
       )}

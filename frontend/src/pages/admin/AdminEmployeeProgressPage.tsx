@@ -271,7 +271,7 @@ function EmployeeDetail({
                   {detail.tasks.map((task) => (
                     <tr key={task.assignment_id} className="border-b border-slate-100 last:border-0">
                       <Td className="font-medium text-slate-800">{task.task_name}</Td>
-                      <Td className="font-mono text-xs">{task.task_code}</Td>
+                      <Td className="text-xs">{task.task_code}</Td>
                       <Td className="text-slate-500">{task.priority}</Td>
                       <Td>
                         <StatusBadge status={task.status} />

@@ -4,6 +4,7 @@ import { getDepartmentReport, reviewDepartmentReport } from '../../services/depa
 import type { DepartmentReportDetail } from '../../services/departmentHeadService'
 import { PATHS } from '../../routes/paths'
 import { AiReportSummaryDisclaimer } from '../../components/ai/AiReportSummaryDisclaimer'
+import ProtectedFileActions from '../../components/reports/ProtectedFileActions'
 
 export default function DepartmentReportDetailPage() {
   const { reportId } = useParams()
@@ -66,7 +67,7 @@ export default function DepartmentReportDetailPage() {
       <div className="bg-white border border-gray-200 rounded-2xl p-6 shadow-sm space-y-4">
         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
           <div className="flex items-center gap-2">
-            <span className="font-mono text-xs text-gray-500 font-bold bg-gray-100 px-2.5 py-1 rounded-lg">Version {report.version}</span>
+            <span className="text-xs text-gray-500 font-bold bg-gray-100 px-2.5 py-1 rounded-lg">Version {report.version}</span>
             <span className={`text-xs px-2.5 py-1 rounded-lg font-bold ${report.status === 'approved' ? 'bg-emerald-100 text-emerald-800' : (report.status === 'revision_required' ? 'bg-orange-100 text-orange-800' : 'bg-blue-100 text-blue-800')}`}>
               {report.status.replace(/_/g, ' ').toUpperCase()}
             </span>
@@ -122,19 +123,7 @@ export default function DepartmentReportDetailPage() {
           {report.files.length > 0 && (
             <div>
               <h3 className="font-bold text-gray-900 text-sm mb-2">Attached Files</h3>
-              <div className="flex gap-2 flex-wrap">
-                {report.files.map(f => (
-                  <a
-                    key={f.id}
-                    href={f.url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="flex items-center gap-2 bg-gray-50 border border-gray-200 px-3 py-2 rounded-xl text-xs font-semibold text-blue-600 hover:bg-blue-50"
-                  >
-                    <span>📎</span> {f.name}
-                  </a>
-                ))}
-              </div>
+              <ProtectedFileActions files={report.files} />
             </div>
           )}
         </div>
@@ -210,7 +199,7 @@ export default function DepartmentReportDetailPage() {
               ⚠️ {report.ocr.warning}
             </div>
           )}
-          <div className="bg-gray-50 p-4 rounded-xl font-mono text-xs text-gray-700 whitespace-pre-wrap max-h-96 overflow-y-auto border border-gray-200">
+          <div className="bg-gray-50 p-4 rounded-xl text-xs text-gray-700 whitespace-pre-wrap max-h-96 overflow-y-auto border border-gray-200">
             {report.ocr.extracted_text ?? 'No OCR text extracted.'}
           </div>
         </div>

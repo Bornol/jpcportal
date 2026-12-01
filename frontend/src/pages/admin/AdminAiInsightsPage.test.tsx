@@ -178,6 +178,30 @@ afterEach(() => {
 })
 
 describe('AdminAiInsightsPage sample data separation', () => {
+  it('renders all seven KPI cards inside the centered responsive grid', async () => {
+    stubApi()
+    render(<AdminAiInsightsPage />)
+
+    await screen.findByText('Development Sample Data Notice')
+
+    const section = screen.getByLabelText('AI insights summary')
+    expect(section.className).toContain('admin-ai-kpi-section')
+    expect(section.className).toContain('mx-auto')
+
+    const grid = section.querySelector('.admin-ai-kpi-grid')
+    expect(grid).not.toBeNull()
+    expect(grid?.children).toHaveLength(7)
+    expect(Array.from(grid?.children ?? []).map((card) => card.querySelector('p')?.textContent)).toEqual([
+      'Insights stored',
+      'Reports analyzed',
+      'Validations',
+      'Passed',
+      'Warnings',
+      'Failed',
+      'Average score',
+    ])
+  })
+
   it('renders one compact Development Sample Data Notice with the exact required copy', async () => {
     stubApi()
     render(<AdminAiInsightsPage />)

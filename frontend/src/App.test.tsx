@@ -3,8 +3,14 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
-import type { AdminExecutiveDashboardData } from './services/adminPortalService'
+import type { AdminExecutiveDashboardData, AdminReportItem } from './services/adminPortalService'
+import type {
+  MonitoringOptions,
+  ReportMonitoringData,
+  TaskMonitoringData,
+} from './services/adminDashboardService'
 import type { EmployeeDashboard } from './services/employeePortalService'
+import type { InstitutionReport } from './types/reporting'
 import type { HealthResponse } from './types/api'
 import type { UserProfile } from './types/auth'
 
@@ -146,17 +152,14 @@ const adminExecutiveDashboard: AdminExecutiveDashboardData = {
     available: false,
     generated: false,
     message: 'No AI insight available',
-    items: [],
+    content: null,
+    generated_at: null,
+    period: 'First Semester 2026',
+    source: null,
+    human_verification_required: true,
+    advisory_only: true,
+    disclaimer: null,
     total: 0,
-    validation_score: 91.5,
-    validation_is_sample_data: true,
-    provider_status: {
-      configured_provider: 'fake',
-      model: 'development-sample',
-      is_sample_data: true,
-      live: false,
-      note: 'Sample data only',
-    },
   },
   operational_digest: {
     available: true,
@@ -263,6 +266,137 @@ function json(payload: unknown, status = 200) {
     json: async () => payload,
   }
 }
+
+const monitoringOptions: MonitoringOptions = {
+  institution: { name: 'John Paul College', system_name: 'JPC Portal' },
+  academic_years: [],
+  departments: [{ id: 1, name: 'Computer Science' }],
+  employees: [],
+  task_statuses: [],
+  report_statuses: [],
+}
+
+const reportMonitoring: ReportMonitoringData = {
+  items: [
+    {
+      id: 12,
+      title: 'Quarterly Department Report',
+      employee: 'Ava Reyes',
+      employee_id: 1,
+      employee_number: 'EMP-001',
+      department: 'Computer Science',
+      task: 'Prepare Quarterly Report',
+      task_id: 36,
+      submission_date: '2026-11-20',
+      submitted_at: '2026-11-20T04:43:36+00:00',
+      due_date: '2026-11-30',
+      status: 'approved',
+      status_label: 'Approved',
+      is_late: false,
+      ai_status: 'not_run',
+      ai_validation_score: null,
+      ai_result: null,
+      ai_validation_available: false,
+      ai_validation_provenance: 'unavailable',
+      ai_validation_message: 'AI Validation Unavailable',
+      ai_validation_provider: null,
+      ai_validation_model: null,
+      ai_validation_generated_at: null,
+      ai_validation_history_count: 0,
+      approvals_count: 1,
+      approval_status: 'approved',
+    },
+  ],
+  meta: { current_page: 1, last_page: 1, per_page: 15, total: 4 },
+  summary: {
+    total: 4,
+    approved: 2,
+    pending: 1,
+    returned: 1,
+    revision_required: 1,
+    submitted: 1,
+    under_review: 1,
+    late: 0,
+  },
+}
+
+const taskMonitoring: TaskMonitoringData = {
+  items: [
+    {
+      assignment_id: 51,
+      task_id: 36,
+      task_name: 'Prepare Quarterly Report',
+      task_code: 'CS-QTR-01',
+      assigned_by: 'Admin',
+      assigned_to: 'Ava Reyes',
+      employee_id: 1,
+      employee_number: 'EMP-001',
+      department: 'Computer Science',
+      priority: 'high',
+      start_date: '2026-11-01',
+      due_date: '2026-11-30',
+      progress: 75,
+      raw_status: 'in_progress',
+      status: 'in_progress',
+      days_overdue: 0,
+    },
+  ],
+  meta: { current_page: 1, last_page: 1, per_page: 15, total: 5 },
+  summary: { total: 5, completed: 3, in_progress: 1, not_started: 1, overdue: 1 },
+}
+
+const institutionReport: InstitutionReport = {
+  report_type: 'institution_performance',
+  period: '2026-11-01 – 2026-11-30',
+  period_key: { type: 'custom', from: '2026-11-01', to: '2026-11-30' },
+  scope: 'institution',
+  department_id: null,
+  source: 'computed',
+  summary: {
+    total_employees: 42,
+    active_employees: 40,
+    total_departments: 8,
+    tasks_assigned: 120,
+    tasks_completed: 84,
+    task_completion_rate: 70,
+    reports_expected: 120,
+    reports_submitted: 96,
+    late_reports: 4,
+    late_submitted: 3,
+    late_outstanding: 1,
+    pending_reports: 7,
+    awaiting_action: 7,
+    awaiting_submission: 24,
+    approval_rate: 75,
+    target_achievement_rate: 68,
+    average_productivity: 72,
+    on_time_rate: 88,
+    data_quality_score: null,
+    data_quality_records_checked: 0,
+    data_quality_issues_found: 0,
+  },
+  calculation_version: 'v1.0',
+  data_sources: ['tasks', 'reports'],
+  has_data: true,
+  generated_at: '2026-11-25T00:00:00+00:00',
+}
+
+const institutionReports: AdminReportItem[] = [
+  {
+    id: 12,
+    title: 'Quarterly Department Report',
+    version: 1,
+    status: 'approved',
+    ai_status: 'not_run',
+    task_title: 'Prepare Quarterly Report',
+    employee_name: 'Ava Reyes',
+    employee_number: 'EMP-001',
+    department_name: 'Computer Science',
+    submitted_at: '2026-11-20T04:43:36+00:00',
+    deadline: '2026-11-30',
+    is_late: false,
+  },
+]
 
 /**
  * Mirrors the live calendar payload, including the three categories the schema
@@ -454,6 +588,27 @@ function stubApi(profile: UserProfile | null) {
       if (url.includes('/api/v1/admin/ai-insights')) {
         return Promise.resolve(json({ success: true, message: 'AI insights loaded', data: adminAiInsights }))
       }
+      if (url.includes('/api/v1/admin/monitoring-options')) {
+        return Promise.resolve(json({ success: true, message: 'Options loaded', data: monitoringOptions }))
+      }
+      if (url.includes('/api/v1/admin/report-monitoring')) {
+        return Promise.resolve(
+          json({ success: true, message: 'Report monitoring loaded', data: reportMonitoring }),
+        )
+      }
+      if (url.includes('/api/v1/admin/task-monitoring')) {
+        return Promise.resolve(
+          json({ success: true, message: 'Task monitoring loaded', data: taskMonitoring }),
+        )
+      }
+      if (url.includes('/api/v1/reports/institution')) {
+        return Promise.resolve(
+          json({ success: true, message: 'Institution report loaded', data: institutionReport }),
+        )
+      }
+      if (url.includes('/api/v1/admin/reports') && !url.includes('/api/v1/admin/reports/')) {
+        return Promise.resolve(json({ success: true, message: 'Reports loaded', data: institutionReports }))
+      }
       return Promise.resolve(json({ success: true, message: 'ok', data: null }))
     }),
   )
@@ -531,22 +686,27 @@ describe('App', () => {
     expect(nav).toHaveTextContent('Dept Comparison')
     expect(nav).toHaveTextContent('Employee Progress')
     expect(nav).toHaveTextContent('KPI Targets')
-    expect(nav).toHaveTextContent('Task Monitoring')
-    expect(nav).toHaveTextContent('Report Monitoring')
+    expect(nav).toHaveTextContent('Monitoring Center')
     expect(nav).toHaveTextContent('Institutional Calendar')
     expect(nav).toHaveTextContent('People Management')
     expect(nav).toHaveTextContent('Audit Trail')
     expect(nav).toHaveTextContent('Platform Status')
     expect(nav).toHaveTextContent('Tasks')
-    expect(nav).toHaveTextContent('Institution Reports')
     expect(nav).toHaveTextContent('Reports')
     expect(nav).toHaveTextContent('Analytics')
     expect(nav).toHaveTextContent('Achievement & Badges')
     expect(nav).toHaveTextContent('Messages')
     expect(nav).toHaveTextContent('Announcements')
     expect(nav).toHaveTextContent('Notifications')
-    expect(nav).toHaveTextContent('AI & OCR Monitor')
+    expect(nav).toHaveTextContent('AI & NLP Monitor')
     expect(nav).toHaveTextContent('Settings')
+
+    // Monitoring Center is a parent menu with three independent submenu links.
+    expect(within(nav).queryByRole('link', { name: 'Monitoring Center' })).not.toBeInTheDocument()
+    expect(within(nav).getByRole('button', { name: 'Monitoring Center' })).toBeInTheDocument()
+    expect(within(nav).getAllByRole('link', { name: 'Report Monitoring' })).toHaveLength(1)
+    expect(within(nav).getAllByRole('link', { name: 'Task Monitoring' })).toHaveLength(1)
+    expect(within(nav).getAllByRole('link', { name: 'Institution Report Monitoring' })).toHaveLength(1)
 
     // The legacy /achievements, /activity-logs and /notifications entries used
     // to render beside their admin replacements, producing duplicate menus and
@@ -556,7 +716,7 @@ describe('App', () => {
     expect(screen.getAllByRole('link', { name: 'Notifications' })).toHaveLength(1)
 
     expect(screen.queryByRole('link', { name: 'Departments' })).not.toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Planning' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Planning & KPI Targets' })).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: 'Targets' })).not.toBeInTheDocument()
     expect(screen.queryByRole('link', { name: 'My Tasks' })).not.toBeInTheDocument()
   })
@@ -741,8 +901,11 @@ describe('App', () => {
       ['/admin/performance', 'Performance Overview'],
       ['/admin/kpi-targets', 'KPI Targets'],
       ['/admin/employee-progress', 'Employee Progress'],
+      ['/admin/monitoring-center', 'Report Monitoring'],
       ['/admin/task-monitoring', 'Task Monitoring'],
       ['/admin/report-monitoring', 'Report Monitoring'],
+      ['/admin/institution-report-monitoring', 'Institution Report Monitoring'],
+      ['/admin/reports-center', 'Institution Report Monitoring'],
       ['/admin/calendar', 'Unified School Calendar'],
       ['/admin/achievements', 'Achievement & Badges'],
       ['/admin/notification-centre', /^Notifications$/],
@@ -758,6 +921,45 @@ describe('App', () => {
       expect(await findPageHeading(heading), path).toBeInTheDocument()
       unmount()
     }
+  })
+
+  it('keeps report monitoring independent from the other modules', async () => {
+    renderApp('/admin/report-monitoring')
+
+    await findPageHeading('Report Monitoring')
+    const main = await screen.findByRole('main')
+
+    expect(within(main).getByRole('heading', { name: 'Report Monitoring Chart' })).toBeInTheDocument()
+    expect(within(main).getByRole('heading', { name: 'AI Validation Results' })).toBeInTheDocument()
+    expect(within(main).getByRole('heading', { name: 'Report Register' })).toBeInTheDocument()
+    expect(within(main).queryByRole('heading', { name: 'Task Completion Chart' })).not.toBeInTheDocument()
+    expect(within(main).queryByRole('heading', { name: 'Institution Performance Analytics' })).not.toBeInTheDocument()
+  })
+
+  it('keeps task monitoring independent from the other modules', async () => {
+    renderApp('/admin/task-monitoring')
+
+    await findPageHeading('Task Monitoring')
+    const main = await screen.findByRole('main')
+
+    expect(within(main).getByRole('heading', { name: 'Task Completion Chart' })).toBeInTheDocument()
+    expect(within(main).getByRole('heading', { name: 'Task Progress Table' })).toBeInTheDocument()
+    expect(within(main).getByRole('heading', { name: 'Employee Task Assignments' })).toBeInTheDocument()
+    expect(within(main).queryByRole('heading', { name: 'Report Monitoring Chart' })).not.toBeInTheDocument()
+    expect(within(main).queryByRole('heading', { name: 'Institution Performance Analytics' })).not.toBeInTheDocument()
+  })
+
+  it('keeps institution monitoring independent from the other modules', async () => {
+    renderApp('/admin/institution-report-monitoring')
+
+    await findPageHeading('Institution Report Monitoring')
+    const main = await screen.findByRole('main')
+
+    expect(within(main).getByRole('heading', { name: 'Institution Report Register' })).toBeInTheDocument()
+    expect(within(main).getByRole('heading', { name: 'Department Report Status' })).toBeInTheDocument()
+    expect(within(main).getByRole('heading', { name: 'Institution Performance Analytics' })).toBeInTheDocument()
+    expect(within(main).queryByRole('heading', { name: 'Report Monitoring Chart' })).not.toBeInTheDocument()
+    expect(within(main).queryByRole('heading', { name: 'Task Completion Chart' })).not.toBeInTheDocument()
   })
 
   it('renders the one unified calendar for the admin route', async () => {

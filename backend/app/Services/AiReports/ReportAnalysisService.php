@@ -19,6 +19,7 @@ use App\Services\AiReports\Ai\Contracts\AiProvider;
 use App\Services\AiReports\Ai\Contracts\AiRequest;
 use App\Services\AiReports\Ai\JsonSchemaValidator;
 use App\Services\AiReports\Ai\PromptInjectionGuard;
+use App\Support\AiValidationProvenance;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
@@ -44,6 +45,7 @@ final class ReportAnalysisService
         private readonly ReferenceAnalyzer $references,
         private readonly SimilarityService $similarity,
         private readonly AiFindingsEngine $findingsEngine,
+        private readonly AiValidationProvenance $provenance,
     ) {}
 
     public function analyze(Report $report): Report
@@ -96,6 +98,38 @@ final class ReportAnalysisService
         }
 
         return $report->fresh();
+    }
+
+    /**
+     * Run validation only, using the currently configured AI provider.
+     *
+     * Unlike analyze() this never changes the report workflow state: validation
+     * is advisory evidence for human reviewers, not an approval decision and
+     * not a status transition.
+     *
+     * @return array<string, mixed>
+     */
+    public function validate(Report $report, bool $force = false): array
+    {
+        $extraction = $this->extractor->extract($report);
+        $version = $report->versions()->latest('id')->first();
+        $hash = hash('sha256', (string) $extraction['text']);
+
+        $skipReuse = $force || ! (bool) config('ai_reports.analysis.reuse_completed', true);
+        $executed = $this->analyzeValidation($report, $version, $extraction, $hash, $skipReuse);
+
+        $fresh = $report->fresh();
+
+        return [
+            'report_id' => $fresh->id,
+            'status' => $fresh->status?->value,
+            'provider' => $this->provider->name(),
+            'model' => (string) config('ai_reports.ai.model', 'jpc-analysis-v1'),
+            'analysis_version' => (string) config('ai_reports.ai.analysis_version', 'v1.0'),
+            'executed' => $executed,
+            'validation' => $this->validation($fresh),
+            'history' => $this->validationHistory($fresh),
+        ];
     }
 
     /**
@@ -162,9 +196,14 @@ final class ReportAnalysisService
         }
     }
 
-    private function analyzeValidation(Report $report, ?ReportVersion $version, array $extraction, string $hash): bool
-    {
-        $analysis = $this->newAnalysis($report, $version, 'validation', $hash);
+    private function analyzeValidation(
+        Report $report,
+        ?ReportVersion $version,
+        array $extraction,
+        string $hash,
+        bool $force = false,
+    ): bool {
+        $analysis = $this->newAnalysis($report, $version, 'validation', $hash, $force);
 
         if ($analysis === null) {
             return false;
@@ -203,6 +242,12 @@ final class ReportAnalysisService
                 'confidence_score' => $payload['confidence'],
                 'result' => $payload['result'],
                 'explanation' => $this->withContainmentNote($payload['explanation'] ?? '', $extraction['text']),
+                'missing_requirements' => $payload['missing_requirements'] ?? [],
+                'observations' => $this->withContainmentNoteList(
+                    $payload['observations'] ?? [],
+                    $extraction['text'],
+                ),
+                'recommendations' => $payload['recommendations'] ?? [],
             ])->save();
 
             foreach ($payload['issues'] ?? [] as $issue) {
@@ -226,14 +271,26 @@ final class ReportAnalysisService
         }
     }
 
-    private function newAnalysis(Report $report, ?ReportVersion $version, string $type, string $hash): ?AiAnalysis
-    {
-        if (config('ai_reports.analysis.reuse_completed', true)) {
+    private function newAnalysis(
+        Report $report,
+        ?ReportVersion $version,
+        string $type,
+        string $hash,
+        bool $force = false,
+    ): ?AiAnalysis {
+        $provider = $this->provider->name();
+        $model = (string) config('ai_reports.ai.model', 'jpc-analysis-v1');
+        $analysisVersion = (string) config('ai_reports.ai.analysis_version', 'v1.0');
+
+        if (! $force && config('ai_reports.analysis.reuse_completed', true)) {
             $existing = $report->aiAnalyses()
                 ->where('analysis_type', $type)
                 ->when($version !== null, fn ($q) => $q->where('report_version_id', $version->id), fn ($q) => $q->whereNull('report_version_id'))
                 ->where('status', 'completed')
                 ->where('input_hash', $hash)
+                ->where('provider', $provider)
+                ->where('model', $model)
+                ->where('analysis_version', $analysisVersion)
                 ->latest('id')
                 ->first();
 
@@ -247,9 +304,9 @@ final class ReportAnalysisService
             'report_id' => $report->id,
             'report_version_id' => $version?->id,
             'analysis_type' => $type,
-            'provider' => $this->provider->name(),
-            'model' => (string) config('ai_reports.ai.model', 'gemini-1.5-pro'),
-            'analysis_version' => (string) config('ai_reports.ai.analysis_version', 'v4.0'),
+            'provider' => $provider,
+            'model' => $model,
+            'analysis_version' => $analysisVersion,
             'status' => 'processing',
             'input_hash' => $hash,
             'started_at' => now(),
@@ -347,6 +404,15 @@ final class ReportAnalysisService
             $lines[] = trim((string) $task->description);
         }
 
+        // Department heads store the AI Validation Criteria in required_output
+        // (the merged requirements/instructions field). Without this block the
+        // model only saw the generic description and could not check the actual
+        // criteria the employee was asked to satisfy.
+        if (filled((string) $task->required_output)) {
+            $lines[] = 'AI Validation Criteria / Required Output:';
+            $lines[] = trim((string) $task->required_output);
+        }
+
         foreach ($task->references as $reference) {
             $lines[] = '- '.trim((string) ($reference->title ?? $reference->description ?? $reference->reference_url ?? ''));
         }
@@ -361,6 +427,27 @@ final class ReportAnalysisService
         }
 
         return $explanation;
+    }
+
+    /**
+     * @param  list<mixed>  $notes
+     * @return list<string>
+     */
+    private function withContainmentNoteList(array $notes, string $text): array
+    {
+        $clean = [];
+
+        foreach ($notes as $note) {
+            if (is_string($note) && trim($note) !== '') {
+                $clean[] = trim($note);
+            }
+        }
+
+        if ($clean !== [] && (new PromptInjectionGuard)->containsInstructionOverride($text)) {
+            $clean[] = PromptInjectionGuard::containmentLabel();
+        }
+
+        return $clean;
     }
 
     // ─── Phase 4 Read-Back & Review Methods ─────────────────────────
@@ -417,7 +504,7 @@ final class ReportAnalysisService
         $summary = $report->aiSummaries()->latest('created_at')->first();
 
         return $summary ? [
-            'overview' => $summary->summary,
+            'overview' => $this->summaryOverview($summary->summary),
             'key_activities' => $summary->key_activities ?? [],
             'key_accomplishments' => $summary->key_accomplishments ?? [],
             'results' => $summary->results ?? [],
@@ -429,30 +516,204 @@ final class ReportAnalysisService
         ] : null;
     }
 
-    public function validation(Report $report): ?array
+    /**
+     * The employee summary service stores the full structured payload as JSON
+     * in `ai_summaries.summary`. Older analysis rows store plain prose. Return
+     * the human-readable sentence in both cases so the review UI never prints
+     * the raw JSON envelope (including internal provenance metadata).
+     */
+    private function summaryOverview(mixed $value): string
     {
-        $validation = $report->aiValidationResults()->latest('created_at')->first();
+        if (is_string($value) && trim($value) !== '') {
+            $decoded = json_decode($value, true);
 
-        return $validation ? [
-            'overall_score' => $validation->overall_score,
-            'confidence_score' => $validation->confidence_score,
+            if (is_array($decoded)) {
+                foreach (['executive_summary', 'overview', 'summary'] as $key) {
+                    $text = $decoded[$key] ?? null;
+
+                    if (is_string($text) && trim($text) !== '') {
+                        return trim($text);
+                    }
+                }
+
+                // Never expose the raw envelope when the expected text key is
+                // absent; a blank overview is safer than JSON internals.
+                return '';
+            }
+
+            return $value;
+        }
+
+        return '';
+    }
+
+    /**
+     * Latest genuine validation output for a report.
+     *
+     * Seeded/unknown rows remain in the database for auditability, but they
+     * are never returned as an AI score. When only sample rows exist the
+     * payload is explicitly unavailable.
+     *
+     * @return array<string, mixed>
+     */
+    public function validation(Report $report): array
+    {
+        $results = $report->aiValidationResults()
+            ->with(['aiAnalysis', 'items'])
+            ->latest('id')
+            ->get();
+
+        $validation = $results->first(function (AiValidationResult $result): bool {
+            $analysis = $result->aiAnalysis;
+
+            return $this->provenance->isGenuine(
+                $analysis?->provider,
+                $analysis?->model,
+                $analysis?->status,
+            );
+        });
+
+        $samplePresent = $results->contains(function (AiValidationResult $result): bool {
+            $analysis = $result->aiAnalysis;
+
+            return $this->provenance->isSample($analysis?->provider, $analysis?->model);
+        });
+
+        $advisoryLabel = 'AI-Assisted Requirement Validation';
+        $disclaimer = 'Requirement checks and evidence quotes are advisory indicators from the configured AI provider. Authorized human review is required.';
+
+        if ($validation === null) {
+            return [
+                'is_available' => false,
+                'provenance' => $samplePresent ? 'sample_excluded' : 'unavailable',
+                'unavailable_message' => 'AI Validation Unavailable',
+                'message' => $samplePresent
+                    ? 'AI Validation Unavailable — seeded sample rows are excluded from live results.'
+                    : 'AI Validation Unavailable — no genuine provider result has been recorded.',
+                'overall_score' => null,
+                'confidence_score' => null,
+                'requirement_match' => null,
+                'task_alignment_score' => null,
+                'reference_alignment_score' => null,
+                'reference_anchor_score' => null,
+                'completeness_score' => null,
+                'relevance_score' => null,
+                'evidence_score' => null,
+                'clarity_score' => null,
+                'result' => null,
+                'explanation' => null,
+                'missing_requirements' => [],
+                'observations' => [],
+                'recommendations' => [],
+                'requirements' => [],
+                'provider' => (string) config('ai_reports.ai.provider', 'fake'),
+                'model' => (string) config('ai_reports.ai.model', 'jpc-analysis-v1'),
+                'analysis_id' => null,
+                'generated_at' => null,
+                'advisory_label' => $advisoryLabel,
+                'disclaimer' => $disclaimer,
+            ];
+        }
+
+        $analysis = $validation->aiAnalysis;
+
+        return [
+            'is_available' => true,
+            'provenance' => 'ai_generated',
+            'unavailable_message' => null,
+            'message' => null,
+            'overall_score' => $this->percent($validation->overall_score),
+            'confidence_score' => $this->percent($validation->confidence_score),
             'requirement_match' => $validation->requirement_match,
-            'task_alignment_score' => $validation->task_alignment_score,
-            'reference_anchor_score' => $validation->reference_anchor_score,
-            'evidence_score' => $validation->evidence_score,
-            'explanation' => $validation->explanation,
+            'task_alignment_score' => $this->percent($validation->task_alignment_score),
+            'reference_alignment_score' => $this->percent($validation->reference_alignment_score),
+            'reference_anchor_score' => $this->percent($validation->reference_anchor_score),
+            'completeness_score' => $this->percent($validation->completeness_score),
+            'relevance_score' => $this->percent($validation->relevance_score),
+            'evidence_score' => $this->percent($validation->evidence_score),
+            'clarity_score' => $this->percent($validation->clarity_score),
             'result' => $validation->result,
-            'requirements' => $validation->items->map(fn (AiValidationItem $i) => [
-                'id' => $i->id,
-                'category' => $i->category,
-                'severity' => $i->severity,
-                'finding' => $i->finding,
-                'evidence' => $i->evidence,
-                'recommendation' => $i->recommendation,
-            ]),
-            'advisory_label' => 'AI-Assisted Requirement Validation',
-            'disclaimer' => 'Requirement checks and evidence quotes are advisory indicators. Authorized human review is required.',
-        ] : null;
+            'explanation' => $validation->explanation,
+            'missing_requirements' => $validation->missing_requirements ?? [],
+            'observations' => $validation->observations ?? [],
+            'recommendations' => $validation->recommendations ?? [],
+            'requirements' => $validation->items->map(fn (AiValidationItem $item) => [
+                'id' => $item->id,
+                'category' => $item->category,
+                'severity' => $item->severity,
+                'finding' => $item->finding,
+                'evidence' => $item->evidence,
+                'recommendation' => $item->recommendation,
+            ])->all(),
+            'provider' => $analysis?->provider,
+            'model' => $analysis?->model,
+            'analysis_id' => $analysis?->id,
+            'generated_at' => $validation->created_at?->toIso8601String(),
+            'advisory_label' => $advisoryLabel,
+            'disclaimer' => $disclaimer,
+        ];
+    }
+
+    /**
+     * All validation executions for a report, newest first. Sample rows are
+     * retained but their score is deliberately null so no caller can mistake a
+     * seeded value for a genuine validation result.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function validationHistory(Report $report): array
+    {
+        return $report->aiValidationResults()
+            ->with(['aiAnalysis', 'items'])
+            ->latest('id')
+            ->get()
+            ->map(function (AiValidationResult $result): array {
+                $analysis = $result->aiAnalysis;
+                $isGenuine = $this->provenance->isGenuine(
+                    $analysis?->provider,
+                    $analysis?->model,
+                    $analysis?->status,
+                );
+
+                return [
+                    'id' => $result->id,
+                    'ai_analysis_id' => $result->ai_analysis_id,
+                    'provider' => $analysis?->provider,
+                    'model' => $analysis?->model,
+                    'analysis_version' => $analysis?->analysis_version,
+                    'analysis_status' => $analysis?->status,
+                    'generated_at' => $result->created_at?->toIso8601String(),
+                    'is_sample_data' => ! $isGenuine,
+                    'provenance' => $isGenuine ? 'ai_generated' : 'sample_excluded',
+                    'overall_score' => $isGenuine ? $this->percent($result->overall_score) : null,
+                    'confidence_score' => $isGenuine ? $this->percent($result->confidence_score) : null,
+                    'result' => $isGenuine ? $result->result : null,
+                    'explanation' => $isGenuine ? $result->explanation : null,
+                    'missing_requirements' => $isGenuine ? ($result->missing_requirements ?? []) : [],
+                    'observations' => $isGenuine ? ($result->observations ?? []) : [],
+                    'recommendations' => $isGenuine ? ($result->recommendations ?? []) : [],
+                    'requirements' => $isGenuine
+                        ? $result->items->map(fn (AiValidationItem $item) => [
+                            'id' => $item->id,
+                            'category' => $item->category,
+                            'severity' => $item->severity,
+                            'finding' => $item->finding,
+                            'evidence' => $item->evidence,
+                            'recommendation' => $item->recommendation,
+                        ])->all()
+                        : [],
+                ];
+            })
+            ->all();
+    }
+
+    private function percent(mixed $score): ?float
+    {
+        if ($score === null || ! is_numeric($score)) {
+            return null;
+        }
+
+        return round(max(0.0, min(1.0, (float) $score)) * 100, 2);
     }
 
     public function referencesMatrix(Report $report): array
@@ -515,7 +776,7 @@ final class ReportAnalysisService
             ->where('report_id', $report->id)
             ->when($versionId, fn ($q) => $q->where('report_version_id', $versionId))
             ->with('reviewer:id,name,email')
-            ->orderByRaw("FIELD(severity, 'critical', 'high', 'medium', 'low')")
+            ->orderByRaw("CASE severity WHEN 'critical' THEN 1 WHEN 'high' THEN 2 WHEN 'medium' THEN 3 WHEN 'low' THEN 4 ELSE 5 END")
             ->get();
     }
 

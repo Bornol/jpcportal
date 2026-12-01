@@ -17,6 +17,10 @@ use Illuminate\Support\Facades\Hash;
 
 class AuthController extends Controller
 {
+    private const LOGIN_FAILED_MESSAGE = 'Login failed. Please correct the highlighted fields.';
+
+    private const INACTIVE_ACCOUNT_MESSAGE = 'This account is inactive or disabled. Please contact your administrator for assistance.';
+
     public function __construct(
         private readonly LoginActivityService $activity,
         private readonly ActivityLogService $activityLog,
@@ -26,9 +30,11 @@ class AuthController extends Controller
      * POST /api/v1/auth/login
      *
      * Authenticates the user, starts the web session (Sanctum SPA) and returns
-     * the authenticated user's profile. The selected role must match the
-     * user's actual role in the database. Failures return a generic message so
-     * account existence, status, or password correctness is never revealed.
+     * the authenticated user's profile. Credential failures now return a
+     * structured `errors` object so the SPA can mark only the field at fault.
+     * A blocked account is still reported separately, and only after the
+     * supplied password and selected role have both been verified. No password,
+     * hash, role list, or other sensitive account data is ever exposed.
      */
     public function login(LoginRequest $request): JsonResponse
     {
@@ -38,21 +44,23 @@ class AuthController extends Controller
 
         $user = User::query()->with('role')->where('email', $email)->first();
 
-        if (! $user || ! Hash::check($credentials['password'], $user->password)) {
+        if (! $user) {
             $this->activity->recordFailed($email, $request);
 
             return ApiResponse::error(
-                'These credentials do not match our records.',
-                status: JsonResponse::HTTP_UNAUTHORIZED,
+                self::LOGIN_FAILED_MESSAGE,
+                ['email' => ['Email address not found.']],
+                JsonResponse::HTTP_UNAUTHORIZED,
             );
         }
 
-        if (! $user->canAuthenticate()) {
+        if (! Hash::check($credentials['password'], $user->password)) {
             $this->activity->recordFailed($email, $request);
 
             return ApiResponse::error(
-                'These credentials do not match our records.',
-                status: JsonResponse::HTTP_UNAUTHORIZED,
+                self::LOGIN_FAILED_MESSAGE,
+                ['password' => ['Incorrect password. Please try again.']],
+                JsonResponse::HTTP_UNAUTHORIZED,
             );
         }
 
@@ -61,8 +69,18 @@ class AuthController extends Controller
             $this->activity->recordFailed($email, $request);
 
             return ApiResponse::error(
-                'The selected role does not match this account.',
-                status: JsonResponse::HTTP_UNAUTHORIZED,
+                self::LOGIN_FAILED_MESSAGE,
+                ['role' => ['Your account does not have this role.']],
+                JsonResponse::HTTP_UNAUTHORIZED,
+            );
+        }
+
+        if (! $user->canAuthenticate()) {
+            $this->activity->recordFailed($email, $request);
+
+            return ApiResponse::error(
+                self::INACTIVE_ACCOUNT_MESSAGE,
+                status: JsonResponse::HTTP_FORBIDDEN,
             );
         }
 

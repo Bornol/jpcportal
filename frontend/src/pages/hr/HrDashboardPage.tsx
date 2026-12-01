@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { Link } from 'react-router-dom'
 import { useAuth } from '../../auth/useAuth'
+import { reportReviewWorkspacePath } from '../../routes/paths'
 import {
   getHrDashboard,
   getHrEmployees,
@@ -811,6 +813,14 @@ function ReportRowView({ row }: { row: HrReportRow }) {
       <Td>
         <p className="font-semibold text-slate-800">{row.title}</p>
         <p className="text-[11px] text-slate-400">{row.department ?? '-'}</p>
+        {row.report_id ? (
+          <Link
+            to={reportReviewWorkspacePath(row.report_id)}
+            className="text-[11px] font-semibold text-indigo-600 hover:text-indigo-800 underline"
+          >
+            Review attachments
+          </Link>
+        ) : null}
       </Td>
       <Td>
         <p className="text-slate-700">{row.employee_name ?? '-'}</p>

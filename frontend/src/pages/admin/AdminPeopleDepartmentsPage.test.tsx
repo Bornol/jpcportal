@@ -329,3 +329,26 @@ describe('AdminPeopleDepartmentsPage — department form validation', () => {
     expect(codeInput).toHaveAttribute('aria-invalid', 'true')
   })
 })
+
+describe('AdminPeopleDepartmentsPage — read-only directory', () => {
+  beforeEach(() => {
+    baseMocks()
+  })
+
+  afterEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it('uses permission-scoped endpoints and hides every write action', async () => {
+    render(<AdminPeopleDepartmentsPage embedded readOnly />)
+
+    expect(await screen.findByText(DEPARTMENT.name)).toBeInTheDocument()
+    expect(service.listDepartments).toHaveBeenCalledWith({}, true)
+    expect(service.getDepartmentSummary).toHaveBeenCalledWith(true)
+    expect(service.getDepartmentOptions).not.toHaveBeenCalled()
+    expect(screen.queryByRole('button', { name: /add department/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^edit$/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /assign head/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /deactivate/i })).not.toBeInTheDocument()
+  })
+})

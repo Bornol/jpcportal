@@ -6,6 +6,7 @@ use App\Models\AuditLog;
 use App\Models\Employee;
 use App\Models\Notification;
 use App\Models\Report;
+use App\Models\ReportFile;
 use App\Models\ReportReview;
 use App\Models\TaskAssignment;
 use App\Models\User;
@@ -130,12 +131,17 @@ class DepartmentReportReviewService
                 'deadline' => $report->task?->due_date ? Carbon::parse($report->task->due_date)->format('Y-m-d') : null,
                 'requirements' => $report->task?->required_output,
             ],
-            'files' => $report->files->map(fn ($f) => [
-                'id' => $f->id,
-                'name' => $f->original_name ?? $f->file_name ?? 'Attachment',
-                'size' => $f->file_size ?? 0,
-                'url' => $f->file_path ?? '#',
-            ]),
+            'files' => $report->files->map(function (ReportFile $file) use ($report): array {
+                $url = route('api.v1.department-head.reports.files.show', [$report->id, $file->id], false);
+
+                return [
+                    'id' => $file->id,
+                    'name' => $file->original_filename ?: ($file->file_name ?? $file->original_name ?? 'Attachment'),
+                    'size' => $file->file_size ?? 0,
+                    'url' => $url,
+                    'download_url' => $url.'?download=1',
+                ];
+            }),
             'ocr' => $ocr ? [
                 'status' => $ocr->status ?? 'completed',
                 'extracted_text' => $ocr->raw_text,

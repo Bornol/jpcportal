@@ -179,7 +179,7 @@ export const VersionComparisonModal: React.FC<VersionComparisonModalProps> = ({
                       {diffData.from_version.submitted_at ? new Date(diffData.from_version.submitted_at).toLocaleDateString() : 'Draft'}
                     </span>
                   </div>
-                  <div className="p-4 font-mono text-xs text-slate-800 whitespace-pre-wrap overflow-y-auto max-h-96 flex-1 bg-white">
+                  <div className="p-4 text-xs text-slate-800 whitespace-pre-wrap overflow-y-auto max-h-96 flex-1 bg-white">
                     {diffData.side_by_side.from_content || <span className="text-slate-400 italic">No content</span>}
                   </div>
                   {diffData.side_by_side.from_references && (
@@ -200,7 +200,7 @@ export const VersionComparisonModal: React.FC<VersionComparisonModalProps> = ({
                       {diffData.to_version.submitted_at ? new Date(diffData.to_version.submitted_at).toLocaleDateString() : 'Draft'}
                     </span>
                   </div>
-                  <div className="p-4 font-mono text-xs text-indigo-950 whitespace-pre-wrap overflow-y-auto max-h-96 flex-1 bg-white">
+                  <div className="p-4 text-xs text-indigo-950 whitespace-pre-wrap overflow-y-auto max-h-96 flex-1 bg-white">
                     {diffData.side_by_side.to_content || <span className="text-slate-400 italic">No content</span>}
                   </div>
                   {diffData.side_by_side.to_references && (

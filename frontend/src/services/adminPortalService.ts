@@ -99,28 +99,24 @@ export interface AdminExecutiveDashboardData {
 }
 
 /**
- * AI provenance for the executive header.
+ * Genuine AI-generated executive insight for the Executive Report.
  *
- * `available` is false whenever there is no real insight row, and
- * `provider_status.live` is false while the configured provider is the
- * `fake` driver. The UI must render the empty state instead of implying
- * that generated analysis exists.
+ * `available` is true only when a verified, persisted AI-generated executive
+ * insight exists. When it is false the report hides the AI section entirely —
+ * it must never render provider/model details or technical warnings here.
  */
 export interface AdminAiExecutiveSummary {
   available: boolean
   generated: boolean
-  message: string
-  items: AdminAiInsightItem[]
+  message: string | null
+  content: string | null
+  generated_at: string | null
+  period: string | null
+  source: 'ai_generated' | null
+  human_verification_required: boolean
+  advisory_only: boolean
+  disclaimer: string | null
   total: number
-  validation_score: number | null
-  validation_is_sample_data: boolean
-  provider_status: {
-    configured_provider: string
-    model: string
-    is_sample_data: boolean
-    live: boolean
-    note: string
-  }
 }
 
 export interface AdminAiInsightItem {
@@ -240,6 +236,7 @@ export interface AdminReportDetail {
     name: string
     size: number
     url: string
+    download_url?: string
   }>
   ocr: {
     status: string
@@ -277,6 +274,90 @@ export interface AdminOcrItem {
   processed_at: string | null
 }
 
+export interface AdminAiProviderStatus {
+  configured_provider: string
+  model: string | null
+  endpoint_configured: boolean
+  api_key_configured: boolean
+  configured: boolean
+  connected: boolean
+  live: boolean
+  data_source: string
+  data_source_label: string
+  last_successful_ai_request: string | null
+  last_successful_analysis: string | null
+  is_sample_data: boolean
+  sample_data_present: boolean
+  note: string | null
+}
+
+export interface AdminAiRunItem {
+  id: number
+  report_id: number | null
+  report: string | null
+  analysis_type: string | null
+  provider: string | null
+  model: string | null
+  status: string | null
+  error_message: string | null
+  started_at: string | null
+  completed_at: string | null
+  is_sample_data: boolean
+}
+
+export interface AdminAiMonitoringData {
+  health: {
+    status: string
+    success_rate: number
+    average_time_seconds: number
+    total_pipelines: number
+  }
+  jobs: {
+    queued: number
+    processing: number
+    completed: number
+    failed: number
+  }
+  provider_status: AdminAiProviderStatus
+  request_history: AdminAiRunItem[]
+  insight_history: Array<{
+    id: number
+    type: string | null
+    provider: string | null
+    model: string | null
+    scope: string | null
+    status: string
+    generated_at: string | null
+    is_sample_data: boolean
+  }>
+  error_logs: AdminAiRunItem[]
+  counts: {
+    total_runs: number
+    live_runs: number
+    sample_runs: number
+    failed_runs: number
+  }
+  latest_executive_insight: {
+    id: number
+    content: string
+    generated_at: string | null
+    provider: string | null
+    model: string | null
+    period: string | null
+  } | null
+}
+
+export interface AdminExecutiveInsightGeneration {
+  insight: {
+    id: number
+    type: string
+    content: string
+    generated_at: string | null
+  }
+  human_verification_required: boolean
+  advisory_only: boolean
+}
+
 // ─── API Methods ────────────────────────────────────────────────────────────
 
 export const getAdminExecutiveDashboard = () =>
@@ -304,6 +385,14 @@ export const overrideAdminReport = (reportId: number | string, payload: {
 
 export const getAdminOcrList = () =>
   apiRequest<AdminOcrItem[]>(`${BASE}/ai/ocr`)
+
+export const getAdminAiMonitoringStatus = () =>
+  apiRequest<AdminAiMonitoringData>(`${BASE}/ai/status`)
+
+export const generateAdminExecutiveAiInsight = () =>
+  apiRequest<AdminExecutiveInsightGeneration>(`${BASE}/ai-insights/generate-executive`, {
+    method: 'POST',
+  })
 
 export const retryAdminAiJob = (jobId: number | string) =>
   apiRequest<{ job_id: number; status: string }>(`${BASE}/ai/retry/${jobId}`, {

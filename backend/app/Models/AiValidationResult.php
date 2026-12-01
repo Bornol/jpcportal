@@ -42,6 +42,9 @@ class AiValidationResult extends Model
         'overall_score',
         'result',
         'explanation',
+        'missing_requirements',
+        'observations',
+        'recommendations',
     ];
 
     /**
@@ -61,6 +64,9 @@ class AiValidationResult extends Model
             'overall_score' => 'decimal:4',
             'reference_anchor_score' => 'decimal:4',
             'confidence_score' => 'decimal:4',
+            'missing_requirements' => 'array',
+            'observations' => 'array',
+            'recommendations' => 'array',
         ];
     }
 

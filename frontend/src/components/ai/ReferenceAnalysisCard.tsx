@@ -76,7 +76,7 @@ export function ReferenceAnalysisCard({ references, loading }: Props) {
                     <td className="py-3 px-4 font-bold text-gray-900">
                       <div>{ref.title}</div>
                       {ref.url && (
-                        <span className="text-[10px] text-blue-500 font-mono truncate max-w-xs block">
+                        <span className="text-[10px] text-blue-500 truncate max-w-xs block">
                           {ref.url}
                         </span>
                       )}
@@ -92,7 +92,7 @@ export function ReferenceAnalysisCard({ references, loading }: Props) {
                         {ref.status}
                       </span>
                     </td>
-                    <td className="py-3 px-4 font-mono font-semibold text-gray-700">
+                    <td className="py-3 px-4 font-semibold text-gray-700">
                       {Math.round(ref.confidence * 100)}%
                     </td>
                     <td className="py-3 px-4 text-gray-600 leading-relaxed max-w-sm">

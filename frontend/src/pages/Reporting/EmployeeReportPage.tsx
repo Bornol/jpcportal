@@ -23,10 +23,14 @@ export function EmployeeReportPage() {
   const [departmentId, setDepartmentId] = useState<number | undefined>(undefined)
   const [employeeId, setEmployeeId] = useState<number | undefined>(undefined)
 
+  // Manager-only selectors. `/reports/options` and `/reports/employees` are
+  // analytics-scoped; employees would get a 403, and their report is already
+  // forced to their own record by the backend.
   const options = useReportingResource(
     useCallback(() => getReportOptions(), []),
     'employee-report-options',
     'Unable to load report options.',
+    isManager,
   )
 
   const employees = useReportingResource(
@@ -34,17 +38,27 @@ export function EmployeeReportPage() {
     useCallback(() => getEmployeePerformance({ department_id: departmentId, per_page: 100, page: 1 }), [departmentId]),
     `employee-report-employees|${String(departmentId)}`,
     'Unable to load faculty members.',
+    isManager,
   )
 
   const effectiveEmployeeId = isEmployee ? user?.employee_id ?? 0 : (employeeId ?? 0)
 
   const report = useReportingResource(
     useCallback(
-      () => getEmployeeReport({ year, month, employee_id: effectiveEmployeeId }),
+      () =>
+        getEmployeeReport({
+          year,
+          month,
+          // `0` fails the backend's `exists:employees,id` rule. Managers see a
+          // selector until a real employee is chosen; employees are scoped by
+          // the backend when the id is omitted.
+          employee_id: effectiveEmployeeId > 0 ? effectiveEmployeeId : undefined,
+        }),
       [year, month, effectiveEmployeeId],
     ),
     `employee-report|${year}|${month}|${effectiveEmployeeId}`,
     'Unable to load the employee progress report.',
+    effectiveEmployeeId > 0,
   )
 
   if (isManager && effectiveEmployeeId <= 0) {

@@ -602,7 +602,7 @@ export default function AdminAchievementsPage() {
                         <Td className="text-slate-500">{award.department ?? '—'}</Td>
                         <Td>
                           <p className="text-slate-800">{award.badge}</p>
-                          <p className="text-[11px] font-mono text-slate-400">{award.badge_code}</p>
+                          <p className="text-[11px] text-slate-400">{award.badge_code}</p>
                           {award.badge_category ? (
                             <Badge tone="info">{award.badge_category}</Badge>
                           ) : null}
@@ -793,7 +793,7 @@ export default function AdminAchievementsPage() {
                     <tr key={badge.id} className="border-b border-slate-100 last:border-0">
                       <Td>
                         <p className="font-semibold text-slate-800">{badge.name}</p>
-                        <p className="text-[11px] font-mono text-slate-400">
+                        <p className="text-[11px] text-slate-400">
                           {badge.code}
                           {badge.icon ? ` · ${badge.icon}` : ''}
                         </p>
@@ -1060,7 +1060,7 @@ export default function AdminAchievementsPage() {
               hint="This criteria has custom properties. Edit as JSON; unknown values are preserved exactly as stored."
             >
               <textarea
-                className="w-full text-sm rounded-lg border border-slate-300 bg-white px-3 py-2 text-slate-800 font-mono focus:outline-none focus:ring-2 focus:ring-jpc-500 focus:border-jpc-500 min-h-[80px]"
+                className="w-full text-sm rounded-lg border border-slate-300 bg-white px-3 py-2 text-slate-800 focus:outline-none focus:ring-2 focus:ring-jpc-500 focus:border-jpc-500 min-h-[80px]"
                 value={form.criteria_json}
                 onChange={(event) => setForm({ ...form, criteria_json: event.target.value })}
                 spellCheck={false}
@@ -1163,7 +1163,7 @@ export default function AdminAchievementsPage() {
               <div>
                 <dt className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Badge</dt>
                 <dd className="text-slate-800 font-semibold">{awardDetail.badge_name}</dd>
-                <dd className="text-slate-400 font-mono text-xs">{awardDetail.badge_code}</dd>
+                <dd className="text-slate-400 text-xs">{awardDetail.badge_code}</dd>
               </div>
               <div>
                 <dt className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Academic year</dt>

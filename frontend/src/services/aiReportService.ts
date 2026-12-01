@@ -48,12 +48,13 @@ export interface AiValidationItemData {
 }
 
 export interface AiValidationData {
-  overall_score: number
-  confidence_score: number
+  /** Scores are already percentages (0-100), not 0-1 fractions. */
+  overall_score: number | null
+  confidence_score: number | null
   requirement_match: 'met' | 'partially_met' | 'not_evident' | string
-  task_alignment_score: number
-  reference_anchor_score: number
-  evidence_score: number
+  task_alignment_score: number | null
+  reference_anchor_score: number | null
+  evidence_score: number | null
   explanation: string
   result: string
   requirements: AiValidationItemData[]

@@ -18,6 +18,7 @@ export function useReportingResource<T>(
   loader: () => Promise<{ data: T }>,
   queryKey: string,
   fallbackError = 'Unable to load report data.',
+  enabled = true,
 ): ReportingResourceState<T> {
   const [data, setData] = useState<T | null>(null)
   const [loading, setLoading] = useState(true)
@@ -34,6 +35,16 @@ export function useReportingResource<T>(
   const refresh = useCallback(() => setRefreshKey((key) => key + 1), [])
 
   useEffect(() => {
+    // Pages with a required selector (for example "choose an employee")
+    // must not fire an invalid request while the selector is empty.
+    if (!enabled) {
+      setData(null)
+      setLoading(false)
+      setError(null)
+      setUpdatedAt(null)
+      return
+    }
+
     let active = true
 
     void (async () => {
@@ -64,7 +75,7 @@ export function useReportingResource<T>(
     return () => {
       active = false
     }
-  }, [queryKey, refreshKey, fallbackError])
+  }, [queryKey, refreshKey, fallbackError, enabled])
 
   return { data, loading, error, refresh, updatedAt }
 }

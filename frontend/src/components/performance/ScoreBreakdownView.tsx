@@ -21,7 +21,7 @@ export const ScoreBreakdownView: React.FC<ScoreBreakdownViewProps> = ({ breakdow
         </div>
         <div className="text-right">
           <span className="text-xs text-gray-400 font-medium">Weighted Total</span>
-          <p className="text-base font-extrabold text-indigo-600 font-mono">{finalScore.toFixed(1)}%</p>
+          <p className="text-base font-extrabold text-indigo-600">{finalScore.toFixed(1)}%</p>
         </div>
       </div>
 
@@ -33,7 +33,7 @@ export const ScoreBreakdownView: React.FC<ScoreBreakdownViewProps> = ({ breakdow
           >
             <div className="flex items-center justify-between text-xs mb-1.5">
               <span className="font-semibold text-gray-800">{item.metric_label}</span>
-              <div className="flex items-center gap-3 font-mono">
+              <div className="flex items-center gap-3">
                 <span className="text-gray-500 font-medium">
                   Raw: <strong className="text-gray-900">{Number(item.raw_value).toFixed(1)}%</strong>
                 </span>
@@ -60,7 +60,7 @@ export const ScoreBreakdownView: React.FC<ScoreBreakdownViewProps> = ({ breakdow
       <div className="mt-4 p-3 bg-slate-50 border border-slate-200 rounded-xl text-[11px] text-slate-600 flex items-start gap-2">
         <span className="mt-0.5">ℹ️</span>
         <p>
-          Overall Score is computed via: <code className="bg-slate-200 px-1 py-0.5 rounded text-slate-800 font-mono text-[10px]">Σ (Raw KPI × Weight)</code>. No hidden AI adjustments are applied to official performance calculations.
+          Overall Score is computed via: <code className="bg-slate-200 px-1 py-0.5 rounded text-slate-800 text-[10px]">Σ (Raw KPI × Weight)</code>. No hidden AI adjustments are applied to official performance calculations.
         </p>
       </div>
     </div>

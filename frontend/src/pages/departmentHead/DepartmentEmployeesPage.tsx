@@ -110,7 +110,7 @@ export default function DepartmentEmployeesPage() {
             <tbody className="divide-y divide-gray-100">
               {employees.map(emp => (
                 <tr key={emp.id} className="hover:bg-gray-50/80 transition-colors">
-                  <td className="py-3.5 px-4 font-mono text-xs text-gray-500 font-semibold">{emp.employee_number}</td>
+                  <td className="py-3.5 px-4 text-xs text-gray-500 font-semibold">{emp.employee_number}</td>
                   <td className="py-3.5 px-4 font-medium text-gray-900">{emp.full_name}</td>
                   <td className="py-3.5 px-4 text-gray-600">{emp.position}</td>
                   <td className="py-3.5 px-4">

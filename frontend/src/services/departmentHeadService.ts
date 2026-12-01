@@ -237,6 +237,7 @@ export interface DepartmentReportDetail {
     name: string
     size: number
     url: string
+    download_url: string
   }>
   ocr: {
     status: string

@@ -229,7 +229,7 @@ export default function AdminNotificationMonitoringPage() {
 
                   return (
                     <tr key={log.id} className="hover:bg-gray-50/50 transition-colors">
-                      <td className="py-3.5 px-6 font-bold text-gray-900 font-mono text-[11px]">
+                      <td className="py-3.5 px-6 font-bold text-gray-900 text-[11px]">
                         {log.type}
                       </td>
                       <td className="py-3.5 px-6 font-medium text-gray-700">
@@ -253,7 +253,7 @@ export default function AdminNotificationMonitoringPage() {
                           {log.status}
                         </span>
                         {log.error_message && (
-                          <span className="block text-[10px] text-red-500 font-mono mt-0.5 truncate max-w-xs">
+                          <span className="block text-[10px] text-red-500 mt-0.5 truncate max-w-xs">
                             {log.error_message}
                           </span>
                         )}

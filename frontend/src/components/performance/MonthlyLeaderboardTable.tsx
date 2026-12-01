@@ -40,7 +40,7 @@ export const MonthlyLeaderboardTable: React.FC<MonthlyLeaderboardTableProps> = (
         </span>
       )
     }
-    return <span className="text-xs font-bold text-gray-400 font-mono">#{rank}</span>
+    return <span className="text-xs font-bold text-gray-400">#{rank}</span>
   }
 
   return (
@@ -84,11 +84,11 @@ export const MonthlyLeaderboardTable: React.FC<MonthlyLeaderboardTableProps> = (
                 <td className="py-3.5 px-4 whitespace-nowrap">{getRankBadge(row.rank, row.is_employee_of_month)}</td>
                 <td className="py-3.5 px-4 font-bold text-gray-900 whitespace-nowrap">{row.employee_name}</td>
                 <td className="py-3.5 px-4 text-gray-600 whitespace-nowrap">{row.department_name}</td>
-                <td className="py-3.5 px-4 text-center font-mono font-medium">{row.completion_rate.toFixed(0)}%</td>
-                <td className="py-3.5 px-4 text-center font-mono font-medium">{row.on_time_rate.toFixed(0)}%</td>
-                <td className="py-3.5 px-4 text-center font-mono font-medium">{row.approval_rate.toFixed(0)}%</td>
+                <td className="py-3.5 px-4 text-center font-medium">{row.completion_rate.toFixed(0)}%</td>
+                <td className="py-3.5 px-4 text-center font-medium">{row.on_time_rate.toFixed(0)}%</td>
+                <td className="py-3.5 px-4 text-center font-medium">{row.approval_rate.toFixed(0)}%</td>
                 <td className="py-3.5 px-4 text-right whitespace-nowrap">
-                  <span className="text-sm font-extrabold text-indigo-700 font-mono">
+                  <span className="text-sm font-extrabold text-indigo-700">
                     {row.productivity_score.toFixed(1)}%
                   </span>
                 </td>

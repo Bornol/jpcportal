@@ -82,7 +82,7 @@ export default function DepartmentPerformancePage() {
                 <tr key={emp.id} className="hover:bg-gray-50/80">
                   <td className="py-3 px-4 font-semibold text-gray-900">
                     <div>{emp.name}</div>
-                    <div className="text-xs text-gray-400 font-mono font-normal">{emp.employee_number}</div>
+                    <div className="text-xs text-gray-400 font-normal">{emp.employee_number}</div>
                   </td>
                   <td className="py-3 px-4 text-gray-600">{emp.position}</td>
                   <td className="py-3 px-4 font-semibold text-gray-800">{emp.tasks_count}</td>

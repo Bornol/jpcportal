@@ -11,19 +11,24 @@ use App\Models\Employee;
 use App\Models\Notification;
 use App\Models\Report;
 use App\Models\ReportFile;
+use App\Models\ReportVersion;
 use App\Models\TaskAssignment;
 use App\Models\User;
 use App\Services\AiReports\ReportAnalysisService;
 use App\Services\Reports\EmployeeReportSummaryService;
 use App\Services\Reports\PerformanceCalculationService;
+use App\Services\Reports\ReportVersionService;
 use App\Services\TaskManagement\TaskAssignmentService;
 use App\Services\TaskManagement\TaskRequirementProgressService;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\ValidationException;
+use Throwable;
 
 /**
  * Employee self-service portal aggregation (Phase 3.3-V).
@@ -49,6 +54,7 @@ class EmployeePortalService
         // value for unbound optional class dependencies, which previously
         // injected null and silently disabled AI summary generation.
         private readonly EmployeeReportSummaryService $employeeReportSummaryService,
+        private readonly ReportVersionService $reportVersionService,
     ) {}
 
     private const CACHE_TTL = 300; // 5 minutes
@@ -361,6 +367,7 @@ class EmployeePortalService
     {
         $employee = $this->requireEmployee($user);
         $this->assertTaskOwnership($employee, (int) $data['task_id']);
+        $this->validateAttachments($attachments);
 
         $payload = $this->reportPayload($data, null, true);
         $payload['task_id'] = (int) $data['task_id'];
@@ -369,8 +376,29 @@ class EmployeePortalService
         $payload['version'] = 1;
         $payload['ai_summary_status'] = $payload['ai_summary_status'] ?? 'not_generated';
 
-        $report = Report::create($payload);
-        $this->storeAttachments($report, $attachments, $user);
+        /** @var Collection<int, array{disk: string, path: string}> $storedFiles */
+        $storedFiles = collect();
+
+        try {
+            $report = DB::transaction(function () use ($payload, $user, $attachments, $storedFiles) {
+                $report = Report::create($payload);
+
+                if ($attachments !== []) {
+                    $version = $this->ensureReportVersion($report, $user, 'Attachment uploaded with draft.');
+                    $this->storeAttachments($report, $attachments, $user, $version, $storedFiles);
+
+                    // Refresh the same snapshot now that files are linked so its
+                    // metadata matches the committed report state.
+                    $this->ensureReportVersion($report->fresh(), $user, 'Attachment uploaded with draft.');
+                }
+
+                return $report;
+            });
+        } catch (Throwable $exception) {
+            $this->deleteStoredFiles($storedFiles);
+
+            throw $exception;
+        }
 
         $this->triggerDraftAssessment($report);
         $this->invalidate($employee);
@@ -393,12 +421,33 @@ class EmployeePortalService
         if (isset($data['task_id'])) {
             $this->assertTaskOwnership($employee, (int) $data['task_id']);
         }
+        $this->validateAttachments($attachments);
 
         $payload = $this->reportPayload($data, $report, false);
-        if ($payload !== []) {
-            $report->update($payload);
+
+        /** @var Collection<int, array{disk: string, path: string}> $storedFiles */
+        $storedFiles = collect();
+
+        try {
+            $report = DB::transaction(function () use ($report, $payload, $user, $attachments, $storedFiles) {
+                if ($payload !== []) {
+                    $report->update($payload);
+                }
+
+                if ($attachments !== []) {
+                    $version = $this->ensureReportVersion($report, $user, 'Draft updated with attachments.');
+                    $this->storeAttachments($report, $attachments, $user, $version, $storedFiles);
+
+                    $this->ensureReportVersion($report->fresh(), $user, 'Draft updated with attachments.');
+                }
+
+                return $report->fresh();
+            });
+        } catch (Throwable $exception) {
+            $this->deleteStoredFiles($storedFiles);
+
+            throw $exception;
         }
-        $this->storeAttachments($report, $attachments, $user);
 
         $this->triggerDraftAssessment($report->fresh(['files']));
         $this->invalidate($employee);
@@ -437,24 +486,53 @@ class EmployeePortalService
 
         $this->assertEditableDraft($report);
 
-        if ($data !== []) {
-            $report = $this->updateReport($user, $reportId, $data, $attachments);
-        } elseif ($attachments !== []) {
-            $this->storeAttachments($report, $attachments, $user);
+        if (array_key_exists('task_id', $data)) {
+            $this->assertTaskOwnership($employee, (int) $data['task_id']);
         }
+        $this->validateAttachments($attachments);
 
-        $report = $report->fresh(['files', 'task', 'employee']);
+        /** @var Collection<int, array{disk: string, path: string}> $storedFiles */
+        $storedFiles = collect();
 
-        $this->assertSubmitRequirements($report);
+        try {
+            $report = DB::transaction(function () use ($user, $report, $data, $attachments, $storedFiles) {
+                if ($data !== []) {
+                    $payload = $this->reportPayload($data, $report, false);
+                    if ($payload !== []) {
+                        $report->update($payload);
+                    }
+                }
 
-        $isLate = $report->deadline && Carbon::now()->isAfter(Carbon::parse($report->deadline));
+                if ($attachments !== []) {
+                    $version = $this->ensureReportVersion($report, $user, 'Submitted with attachments.');
+                    $this->storeAttachments($report, $attachments, $user, $version, $storedFiles);
+                }
 
-        $report->forceFill([
-            'status' => ReportStatus::Submitted,
-            'submitted_at' => Carbon::now(),
-            'is_late' => $isLate,
-            'ai_summary_status' => $report->ai_summary_status ?: 'generating',
-        ])->save();
+                $report = $report->fresh(['files', 'task', 'employee']);
+
+                $this->assertSubmitRequirements($report);
+
+                $isLate = $report->deadline && Carbon::now()->isAfter(Carbon::parse($report->deadline));
+
+                $report->forceFill([
+                    'status' => ReportStatus::Submitted,
+                    'submitted_at' => Carbon::now(),
+                    'is_late' => $isLate,
+                    'ai_summary_status' => $report->ai_summary_status ?: 'generating',
+                ])->save();
+
+                // Reuse the version created above (or create it when the
+                // submission has no attachments) so the committed snapshot
+                // reflects the submitted state and its linked files.
+                $this->ensureReportVersion($report->fresh(), $user, 'Submitted for review.');
+
+                return $report->fresh(['files', 'task', 'employee']);
+            });
+        } catch (Throwable $exception) {
+            $this->deleteStoredFiles($storedFiles);
+
+            throw $exception;
+        }
 
         $summaryResult = $this->generateAutomaticSummary($report->fresh(['task', 'employee', 'files']));
 
@@ -514,27 +592,32 @@ class EmployeePortalService
             ]);
         }
 
-        $original->versions()->create([
-            'version_number' => $original->version ?? 1,
-            'content' => $original->content ?? $original->description,
-            'status' => $this->reportStatusValue($original),
-            'submitted_at' => $original->submitted_at,
-        ]);
+        $original = DB::transaction(function () use ($original, $user, $data) {
+            // Reuse the existing snapshot for the current version instead of
+            // inserting a duplicate (report_id, version_number) row. Submissions
+            // now always create that snapshot, including attachment-less ones.
+            $currentVersion = $this->reportVersionService->ensureForReport($original, $user);
+            if ($original->submitted_at) {
+                $currentVersion->forceFill(['submitted_at' => $original->submitted_at])->save();
+            }
 
-        $newVersion = ($original->version ?? 1) + 1;
-        $payload = $this->reportPayload($data, $original, false);
-        $payload['status'] = ReportStatus::Draft;
-        $payload['version'] = $newVersion;
-        $payload['submitted_at'] = null;
-        $payload['approved_at'] = null;
-        $payload['rejected_at'] = null;
-        $payload['ai_summary_status'] = 'not_generated';
-        $payload['ai_summary_generated_at'] = null;
-        if (array_key_exists('revision_notes', $data)) {
-            $payload['remarks'] = $data['revision_notes'];
-        }
+            $newVersion = ($original->version ?? 1) + 1;
+            $payload = $this->reportPayload($data, $original, false);
+            $payload['status'] = ReportStatus::Draft;
+            $payload['version'] = $newVersion;
+            $payload['submitted_at'] = null;
+            $payload['approved_at'] = null;
+            $payload['rejected_at'] = null;
+            $payload['ai_summary_status'] = 'not_generated';
+            $payload['ai_summary_generated_at'] = null;
+            if (array_key_exists('revision_notes', $data)) {
+                $payload['remarks'] = $data['revision_notes'];
+            }
 
-        $original->update($payload);
+            $original->update($payload);
+
+            return $original->fresh();
+        });
 
         $this->invalidate($employee);
 
@@ -1768,6 +1851,7 @@ class EmployeePortalService
                 'file_size' => $f->file_size ?? $f->size ?? null,
                 'mime_type' => $f->mime_type ?? null,
                 'uploaded_at' => optional($f->created_at)->toIso8601String(),
+                'view_url' => route('api.v1.reports.files.show', [$report->id, $f->id], false),
                 'download_url' => "/api/v1/employee/reports/{$report->id}/files/{$f->id}",
             ])->values(),
             'ocr' => $ocr,
@@ -1895,20 +1979,59 @@ class EmployeePortalService
     }
 
     /**
+     * Validate attachment shape in the service as well as the controller so
+     * direct service calls cannot bypass the file security rules.
+     *
      * @param  list<UploadedFile>  $attachments
      */
-    private function storeAttachments(Report $report, array $attachments, User $user): void
+    private function validateAttachments(array $attachments): void
     {
+        if ($attachments === []) {
+            return;
+        }
+
+        Validator::make(
+            ['attachments' => $attachments],
+            [
+                'attachments' => ['array', 'max:10'],
+                'attachments.*' => ['file', 'max:10240', 'mimes:pdf,doc,docx,txt,png,jpg,jpeg'],
+            ],
+        )->validate();
+    }
+
+    private function ensureReportVersion(
+        Report $report,
+        User $user,
+        ?string $notes = null,
+        ?string $changeSummary = null,
+    ): ReportVersion {
+        return $this->reportVersionService->ensureForReport($report, $user, $notes, $changeSummary);
+    }
+
+    /**
+     * @param  list<UploadedFile>  $attachments
+     * @param  Collection<int, array{disk: string, path: string}>  $storedFiles
+     */
+    private function storeAttachments(
+        Report $report,
+        array $attachments,
+        User $user,
+        ReportVersion $version,
+        Collection $storedFiles,
+    ): void {
         foreach ($attachments as $file) {
             if (! $file instanceof UploadedFile || ! $file->isValid()) {
-                continue;
+                throw ValidationException::withMessages([
+                    'attachments' => ['One or more uploaded files are invalid.'],
+                ]);
             }
 
             $path = $file->store("reports/{$report->id}", 'public');
+            $storedFiles->push(['disk' => 'public', 'path' => $path]);
 
             ReportFile::create([
                 'report_id' => $report->id,
-                'report_version_id' => $report->versions()->latest('id')->value('id'),
+                'report_version_id' => $version->id,
                 'original_filename' => $file->getClientOriginalName(),
                 'stored_filename' => basename($path),
                 'storage_disk' => 'public',
@@ -1918,6 +2041,20 @@ class EmployeePortalService
                 'checksum' => hash_file('sha256', $file->getRealPath() ?: $file->path()),
                 'uploaded_by' => $user->id,
             ]);
+        }
+    }
+
+    /**
+     * @param  Collection<int, array{disk: string, path: string}>  $storedFiles
+     */
+    private function deleteStoredFiles(Collection $storedFiles): void
+    {
+        foreach ($storedFiles as $stored) {
+            try {
+                Storage::disk($stored['disk'])->delete($stored['path']);
+            } catch (Throwable) {
+                // Cleanup must never replace the exception that caused rollback.
+            }
         }
     }
 

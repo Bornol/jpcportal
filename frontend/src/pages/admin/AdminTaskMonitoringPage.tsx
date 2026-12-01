@@ -1,6 +1,10 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { getAdminMonitoringOptions, getAdminTaskMonitoring } from '../../services/adminDashboardService'
+import {
+  getAdminMonitoringOptions,
+  getAdminTaskMonitoring,
+  type TaskMonitoringSummary,
+} from '../../services/adminDashboardService'
 import { useAdminResource } from '../../hooks/useAdminResource'
 import { PATHS } from '../../routes/paths'
 import {
@@ -26,6 +30,7 @@ import {
   pct,
   shortDate,
 } from '../../components/admin/AdminUi'
+import { DonutChart, type ChartDatum } from '../../components/admin/AdminCharts'
 
 /**
  * Admin section 9 - Task monitoring.
@@ -58,7 +63,19 @@ export default function AdminTaskMonitoringPage() {
   )
 
   const data = resource.data
-  const summary = data?.summary ?? {}
+  const summary: Partial<TaskMonitoringSummary> = data?.summary ?? {}
+
+  const taskChart: ChartDatum[] = data
+    ? [
+        { key: 'completed', label: 'Completed', value: summary.completed ?? 0, colour: '#16a34a' },
+        { key: 'in_progress', label: 'In progress', value: summary.in_progress ?? 0, colour: '#1d4ed8' },
+        { key: 'not_started', label: 'Not started', value: summary.not_started ?? 0, colour: '#64748b' },
+        { key: 'overdue', label: 'Overdue', value: summary.overdue ?? 0, colour: '#dc2626' },
+      ]
+    : []
+
+  const completionRate =
+    summary.total && summary.total > 0 ? (summary.completed ?? 0) / summary.total * 100 : null
 
   const apply = (setter: (value: string) => void) => (value: string) => {
     setter(value)
@@ -125,18 +142,92 @@ export default function AdminTaskMonitoringPage() {
       ) : (
         <div className="space-y-6">
           <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
-            <StatCard label="Total tasks" value={num(summary.total ?? data.meta.total ?? 0)} />
-            <StatCard label="Completed" value={num(summary.completed ?? 0)} tone="ok" />
-            <StatCard label="In progress" value={num(summary.in_progress ?? 0)} tone="info" />
-            <StatCard label="Not started" value={num(summary.not_started ?? 0)} />
             <StatCard
-              label="Overdue"
+              label="Total Tasks"
+              value={num(summary.total ?? data.meta.total ?? 0)}
+              tone="info"
+              size="large"
+            />
+            <StatCard
+              label="Completed Tasks"
+              value={num(summary.completed ?? 0)}
+              tone="ok"
+              size="large"
+            />
+            <StatCard
+              label="In Progress Tasks"
+              value={num(summary.in_progress ?? 0)}
+              tone="warn"
+              size="large"
+            />
+            <StatCard
+              label="Not Started"
+              value={num(summary.not_started ?? 0)}
+              size="large"
+            />
+            <StatCard
+              label="Overdue Tasks"
               value={num(summary.overdue ?? 0)}
               tone={(summary.overdue ?? 0) > 0 ? 'danger' : 'ok'}
+              size="large"
             />
           </div>
 
-          <Panel title="Assignment register" description={`${data.meta.total} assignments`}>
+          <Panel
+            title="Task Completion Chart"
+            description="Completion state for the current task filters"
+            actions={<Badge tone="info">{num(data.meta.total)} assignments</Badge>}
+          >
+            <DonutChart
+              data={taskChart}
+              centreLabel="assignments"
+              centreValue={num(summary.total ?? data.meta.total ?? 0)}
+              layout="inline"
+              size="large"
+              emptyMessage="No task assignments recorded for these filters."
+            />
+          </Panel>
+
+          <Panel title="Task Progress Table" description="Progress measures derived from live assignments">
+            <Table>
+              <thead>
+                <tr>
+                  <Th>Measure</Th>
+                  <Th className="text-right">Count</Th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr className="border-b border-slate-100">
+                  <Td>Completed</Td>
+                  <Td className="text-right tabular-nums font-bold text-emerald-700">
+                    {num(summary.completed ?? 0)}
+                  </Td>
+                </tr>
+                <tr className="border-b border-slate-100">
+                  <Td>In progress</Td>
+                  <Td className="text-right tabular-nums font-bold text-amber-700">
+                    {num(summary.in_progress ?? 0)}
+                  </Td>
+                </tr>
+                <tr className="border-b border-slate-100">
+                  <Td>Not started</Td>
+                  <Td className="text-right tabular-nums font-bold">{num(summary.not_started ?? 0)}</Td>
+                </tr>
+                <tr className="border-b border-slate-100">
+                  <Td>Overdue</Td>
+                  <Td className="text-right tabular-nums font-bold text-red-700">
+                    {num(summary.overdue ?? 0)}
+                  </Td>
+                </tr>
+                <tr>
+                  <Td>Completion rate</Td>
+                  <Td className="text-right tabular-nums font-bold">{pct(completionRate)}</Td>
+                </tr>
+              </tbody>
+            </Table>
+          </Panel>
+
+          <Panel title="Employee Task Assignments" description={`${data.meta.total} assignments`}>
             {data.items.length === 0 ? (
               <EmptyState title="No assignments match these filters" message="Try clearing a filter to widen the search." />
             ) : (
@@ -159,7 +250,7 @@ export default function AdminTaskMonitoringPage() {
                       <tr key={task.assignment_id} className="border-b border-slate-100 last:border-0">
                         <Td>
                           <p className="font-semibold text-slate-800">{task.task_name}</p>
-                          <p className="text-[11px] font-mono text-slate-400">{task.task_code}</p>
+                          <p className="text-[11px] text-slate-400">{task.task_code}</p>
                         </Td>
                         <Td>
                           <p className="text-slate-700">{task.assigned_to}</p>

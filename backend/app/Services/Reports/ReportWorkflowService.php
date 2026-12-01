@@ -8,17 +8,20 @@ use App\Models\Notification;
 use App\Models\Report;
 use App\Models\ReportFile;
 use App\Models\ReportReview;
+use App\Models\ReportVersion;
 use App\Models\ReportTimeline;
 use App\Models\Task;
 use App\Models\TaskAssignment;
 use App\Models\User;
 use App\Services\TaskManagement\TaskRequirementProgressService;
 use Carbon\Carbon;
-use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 use Symfony\Component\HttpKernel\Exception\UnprocessableEntityHttpException;
+use Throwable;
 
 class ReportWorkflowService
 {
@@ -65,6 +68,62 @@ class ReportWorkflowService
     }
 
     /**
+     * Run a transaction and remove any files it stored if it fails.
+     *
+     * @param  callable(Collection<int, array{disk: string, path: string}>): mixed  $operation
+     */
+    private function withStoredFileCleanup(callable $operation): mixed
+    {
+        /** @var Collection<int, array{disk: string, path: string}> $storedFiles */
+        $storedFiles = collect();
+
+        try {
+            return $operation($storedFiles);
+        } catch (Throwable $exception) {
+            foreach ($storedFiles as $stored) {
+                try {
+                    Storage::disk($stored['disk'])->delete($stored['path']);
+                } catch (Throwable) {
+                    // Cleanup must never replace the original failure.
+                }
+            }
+
+            throw $exception;
+        }
+    }
+
+    /**
+     * Store a workflow attachment against an already-resolved version snapshot.
+     *
+     * @param  Collection<int, array{disk: string, path: string}>  $storedFiles
+     */
+    private function storeVersionedFile(
+        Report $report,
+        ReportVersion $version,
+        UploadedFile $file,
+        User $user,
+        Collection $storedFiles,
+    ): string {
+        $path = $file->store("reports/{$report->id}", 'public');
+        $storedFiles->push(['disk' => 'public', 'path' => $path]);
+
+        ReportFile::create([
+            'report_id' => $report->id,
+            'report_version_id' => $version->id,
+            'original_filename' => $file->getClientOriginalName(),
+            'stored_filename' => basename($path),
+            'storage_disk' => 'public',
+            'file_path' => $path,
+            'mime_type' => $file->getClientMimeType() ?: $file->getMimeType(),
+            'file_size' => $file->getSize(),
+            'checksum' => hash_file('sha256', $file->getRealPath() ?: $file->path()),
+            'uploaded_by' => $user->id,
+        ]);
+
+        return $path;
+    }
+
+    /**
      * Create a new Report Draft for an employee.
      */
     public function createDraft(User $user, array $data, ?UploadedFile $file = null): Report
@@ -82,61 +141,64 @@ class ReportWorkflowService
         // Verify task exists and is assigned
         $task = Task::findOrFail($data['task_id']);
 
-        $draft = DB::transaction(function () use ($user, $data, $employeeId, $task, $file) {
-            // A draft is not a submission, so there is no submission timestamp
-            // to judge lateness against yet — `submit()` decides this.
-            $isLate = false;
+        $draft = $this->withStoredFileCleanup(function (Collection $storedFiles) use ($user, $data, $employeeId, $task, $file) {
+            return DB::transaction(function () use ($user, $data, $employeeId, $task, $file, $storedFiles) {
+                // A draft is not a submission, so there is no submission timestamp
+                // to judge lateness against yet — `submit()` decides this.
+                $isLate = false;
 
-            $report = Report::create([
-                'task_id' => $task->id,
-                'employee_id' => $employeeId,
-                'title' => $data['title'],
-                'content' => $data['content'] ?? null,
-                'references' => $data['references'] ?? null,
-                'remarks' => $data['remarks'] ?? null,
-                'version' => 1,
-                'status' => ReportStatus::Draft,
-                'ai_status' => 'pending',
-                'is_late' => $isLate,
-            ]);
-
-            $filePath = null;
-            if ($file) {
-                $path = $file->store("reports/{$report->id}", 'public');
-                $filePath = $path;
-                ReportFile::create([
-                    'report_id' => $report->id,
-                    'file_name' => $file->getClientOriginalName(),
-                    'file_path' => $path,
-                    'file_size' => $file->getSize(),
-                    'file_type' => $file->getClientMimeType(),
-                ]);
-            }
-
-            // Create initial v1 snapshot
-            $version = $this->versionService->createSnapshot(
-                $report,
-                $user,
-                notes: 'Initial draft created.',
-                filePath: $filePath,
-                versionNumber: 1
-            );
-
-            // Log timeline
-            ReportTimeline::create([
-                'report_id' => $report->id,
-                'report_version_id' => $version->id,
-                'actor_id' => $user->id,
-                'event_type' => 'draft_created',
-                'title' => 'Report Draft Created',
-                'description' => "{$user->name} created draft for report: {$report->title}",
-                'metadata' => [
-                    'version' => 1,
+                $report = Report::create([
                     'task_id' => $task->id,
-                ],
-            ]);
+                    'employee_id' => $employeeId,
+                    'title' => $data['title'],
+                    'content' => $data['content'] ?? null,
+                    'references' => $data['references'] ?? null,
+                    'remarks' => $data['remarks'] ?? null,
+                    'version' => 1,
+                    'status' => ReportStatus::Draft,
+                    'ai_status' => 'pending',
+                    'is_late' => $isLate,
+                ]);
 
-            return $report->load(['files', 'task', 'employee']);
+                // Resolve the snapshot before any file is written: report_files
+                // requires a real report_version_id.
+                $version = $this->versionService->createSnapshot(
+                    $report,
+                    $user,
+                    notes: 'Initial draft created.',
+                    versionNumber: 1
+                );
+
+                $filePath = null;
+                if ($file) {
+                    $filePath = $this->storeVersionedFile($report, $version, $file, $user, $storedFiles);
+
+                    // Refresh the same snapshot so its metadata includes the file.
+                    $version = $this->versionService->createSnapshot(
+                        $report,
+                        $user,
+                        notes: 'Initial draft created.',
+                        filePath: $filePath,
+                        versionNumber: 1
+                    );
+                }
+
+                // Log timeline
+                ReportTimeline::create([
+                    'report_id' => $report->id,
+                    'report_version_id' => $version->id,
+                    'actor_id' => $user->id,
+                    'event_type' => 'draft_created',
+                    'title' => 'Report Draft Created',
+                    'description' => "{$user->name} created draft for report: {$report->title}",
+                    'metadata' => [
+                        'version' => 1,
+                        'task_id' => $task->id,
+                    ],
+                ]);
+
+                return $report->load(['files', 'task', 'employee']);
+            });
         });
 
         $this->assessDraftIfEvidence($draft);
@@ -151,54 +213,56 @@ class ReportWorkflowService
     {
         $this->assertStatus($report, [ReportStatus::Draft], 'Cannot update a submitted or locked report.');
 
-        $updated = DB::transaction(function () use ($user, $report, $data, $file) {
-            $task = $report->task;
-            // Lateness is a property of the submission, so an edit to the draft
-            // must not flip the flag — only `submit()`/`submitRevision()` do.
-            $isLate = (bool) $report->is_late;
+        $updated = $this->withStoredFileCleanup(function (Collection $storedFiles) use ($user, $report, $data, $file) {
+            return DB::transaction(function () use ($user, $report, $data, $file, $storedFiles) {
+                $task = $report->task;
+                // Lateness is a property of the submission, so an edit to the draft
+                // must not flip the flag — only `submit()`/`submitRevision()` do.
+                $isLate = (bool) $report->is_late;
 
-            $report->update([
-                'title' => $data['title'] ?? $report->title,
-                'content' => array_key_exists('content', $data) ? $data['content'] : $report->content,
-                'references' => array_key_exists('references', $data) ? $data['references'] : $report->references,
-                'remarks' => array_key_exists('remarks', $data) ? $data['remarks'] : $report->remarks,
-                'is_late' => $isLate,
-            ]);
-
-            $filePath = null;
-            if ($file) {
-                $path = $file->store("reports/{$report->id}", 'public');
-                $filePath = $path;
-                ReportFile::create([
-                    'report_id' => $report->id,
-                    'file_name' => $file->getClientOriginalName(),
-                    'file_path' => $path,
-                    'file_size' => $file->getSize(),
-                    'file_type' => $file->getClientMimeType(),
+                $report->update([
+                    'title' => $data['title'] ?? $report->title,
+                    'content' => array_key_exists('content', $data) ? $data['content'] : $report->content,
+                    'references' => array_key_exists('references', $data) ? $data['references'] : $report->references,
+                    'remarks' => array_key_exists('remarks', $data) ? $data['remarks'] : $report->remarks,
+                    'is_late' => $isLate,
                 ]);
-            }
 
-            $version = $this->versionService->createSnapshot(
-                $report,
-                $user,
-                notes: 'Draft updated.',
-                filePath: $filePath,
-                versionNumber: $report->version ?? 1
-            );
+                $versionNumber = (int) ($report->version ?? 1);
+                $version = $this->versionService->createSnapshot(
+                    $report,
+                    $user,
+                    notes: 'Draft updated.',
+                    versionNumber: $versionNumber
+                );
 
-            ReportTimeline::create([
-                'report_id' => $report->id,
-                'report_version_id' => $version->id,
-                'actor_id' => $user->id,
-                'event_type' => 'draft_updated',
-                'title' => 'Draft Updated',
-                'description' => "{$user->name} updated report draft.",
-                'metadata' => [
-                    'version' => $report->version ?? 1,
-                ],
-            ]);
+                $filePath = null;
+                if ($file) {
+                    $filePath = $this->storeVersionedFile($report, $version, $file, $user, $storedFiles);
 
-            return $report->fresh(['files', 'task', 'employee']);
+                    $version = $this->versionService->createSnapshot(
+                        $report,
+                        $user,
+                        notes: 'Draft updated.',
+                        filePath: $filePath,
+                        versionNumber: $versionNumber
+                    );
+                }
+
+                ReportTimeline::create([
+                    'report_id' => $report->id,
+                    'report_version_id' => $version->id,
+                    'actor_id' => $user->id,
+                    'event_type' => 'draft_updated',
+                    'title' => 'Draft Updated',
+                    'description' => "{$user->name} updated report draft.",
+                    'metadata' => [
+                        'version' => $versionNumber,
+                    ],
+                ]);
+
+                return $report->fresh(['files', 'task', 'employee']);
+            });
         });
 
         $this->assessDraftIfEvidence($updated);
@@ -213,71 +277,73 @@ class ReportWorkflowService
     {
         $this->assertStatus($report, [ReportStatus::Draft], 'Only draft reports can be submitted.');
 
-        $submitted = DB::transaction(function () use ($user, $report, $notes, $file) {
-            $task = $report->task;
-            $submittedAt = Carbon::now();
-            $isLate = $this->submittedLate($submittedAt, $report, $task);
+        $submitted = $this->withStoredFileCleanup(function (Collection $storedFiles) use ($user, $report, $notes, $file) {
+            return DB::transaction(function () use ($user, $report, $notes, $file, $storedFiles) {
+                $task = $report->task;
+                $submittedAt = Carbon::now();
+                $isLate = $this->submittedLate($submittedAt, $report, $task);
 
-            $filePath = null;
-            if ($file) {
-                $path = $file->store("reports/{$report->id}", 'public');
-                $filePath = $path;
-                ReportFile::create([
-                    'report_id' => $report->id,
-                    'file_name' => $file->getClientOriginalName(),
-                    'file_path' => $path,
-                    'file_size' => $file->getSize(),
-                    'file_type' => $file->getClientMimeType(),
+                $report->update([
+                    'status' => ReportStatus::Submitted,
+                    'submitted_at' => $submittedAt,
+                    'is_late' => $isLate,
+                    'ai_status' => 'processing',
                 ]);
-            }
 
-            $report->update([
-                'status' => ReportStatus::Submitted,
-                'submitted_at' => $submittedAt,
-                'is_late' => $isLate,
-                'ai_status' => 'processing',
-            ]);
+                $versionNumber = (int) ($report->version ?? 1);
+                $version = $this->versionService->createSnapshot(
+                    $report,
+                    $user,
+                    notes: $notes ?? 'Submitted for review.',
+                    versionNumber: $versionNumber
+                );
 
-            $version = $this->versionService->createSnapshot(
-                $report,
-                $user,
-                notes: $notes ?? 'Submitted for review.',
-                filePath: $filePath,
-                versionNumber: $report->version ?? 1
-            );
+                $filePath = null;
+                if ($file) {
+                    $filePath = $this->storeVersionedFile($report, $version, $file, $user, $storedFiles);
 
-            // Log timeline
-            ReportTimeline::create([
-                'report_id' => $report->id,
-                'report_version_id' => $version->id,
-                'actor_id' => $user->id,
-                'event_type' => 'submitted',
-                'title' => 'Report Submitted',
-                'description' => "{$user->name} submitted report (v{$report->version}) for review.".($isLate ? ' [LATE SUBMISSION]' : ''),
-                'metadata' => [
-                    'version' => $report->version ?? 1,
-                    'is_late' => $isLate,
-                    'submitted_at' => Carbon::now()->toIso8601String(),
-                ],
-            ]);
+                    $version = $this->versionService->createSnapshot(
+                        $report,
+                        $user,
+                        notes: $notes ?? 'Submitted for review.',
+                        filePath: $filePath,
+                        versionNumber: $versionNumber
+                    );
+                }
 
-            // Audit
-            AuditLog::forceCreate([
-                'user_id' => $user->id,
-                'action' => 'report.submitted',
-                'entity_type' => Report::class,
-                'entity_id' => $report->id,
-                'new_values' => [
-                    'status' => 'submitted',
-                    'version' => $report->version ?? 1,
-                    'is_late' => $isLate,
-                ],
-            ]);
+                // Log timeline
+                ReportTimeline::create([
+                    'report_id' => $report->id,
+                    'report_version_id' => $version->id,
+                    'actor_id' => $user->id,
+                    'event_type' => 'submitted',
+                    'title' => 'Report Submitted',
+                    'description' => "{$user->name} submitted report (v{$report->version}) for review.".($isLate ? ' [LATE SUBMISSION]' : ''),
+                    'metadata' => [
+                        'version' => $versionNumber,
+                        'is_late' => $isLate,
+                        'submitted_at' => Carbon::now()->toIso8601String(),
+                    ],
+                ]);
 
-            // Automatically move from submitted to under_review
-            $report->update(['status' => ReportStatus::UnderReview]);
+                // Audit
+                AuditLog::forceCreate([
+                    'user_id' => $user->id,
+                    'action' => 'report.submitted',
+                    'entity_type' => Report::class,
+                    'entity_id' => $report->id,
+                    'new_values' => [
+                        'status' => 'submitted',
+                        'version' => $versionNumber,
+                        'is_late' => $isLate,
+                    ],
+                ]);
 
-            return $report->fresh(['files', 'task', 'employee', 'versions']);
+                // Automatically move from submitted to under_review
+                $report->update(['status' => ReportStatus::UnderReview]);
+
+                return $report->fresh(['files', 'task', 'employee', 'versions']);
+            });
         });
 
         $this->recalculateFromReport($submitted, 'report_submission');
@@ -363,83 +429,85 @@ class ReportWorkflowService
     {
         $this->assertStatus($report, [ReportStatus::RevisionRequired], 'Can only submit revision for reports marked as revision required.');
 
-        $resubmitted = DB::transaction(function () use ($user, $report, $data, $file) {
-            $newVersionNumber = ($report->version ?? 1) + 1;
+        $resubmitted = $this->withStoredFileCleanup(function (Collection $storedFiles) use ($user, $report, $data, $file) {
+            return DB::transaction(function () use ($user, $report, $data, $file, $storedFiles) {
+                $newVersionNumber = ($report->version ?? 1) + 1;
 
-            $task = $report->task;
-            $submittedAt = Carbon::now();
-            // Lateness is sticky: once a submission missed its deadline, a later
-            // revision cannot un-late the report.
-            $isLate = (bool) $report->is_late
-                || $this->submittedLate($submittedAt, $report, $task);
+                $task = $report->task;
+                $submittedAt = Carbon::now();
+                // Lateness is sticky: once a submission missed its deadline, a later
+                // revision cannot un-late the report.
+                $isLate = (bool) $report->is_late
+                    || $this->submittedLate($submittedAt, $report, $task);
 
-            $filePath = null;
-            if ($file) {
-                $path = $file->store("reports/{$report->id}", 'public');
-                $filePath = $path;
-                ReportFile::create([
-                    'report_id' => $report->id,
-                    'file_name' => $file->getClientOriginalName(),
-                    'file_path' => $path,
-                    'file_size' => $file->getSize(),
-                    'file_type' => $file->getClientMimeType(),
+                $report->update([
+                    'title' => $data['title'] ?? $report->title,
+                    'content' => array_key_exists('content', $data) ? $data['content'] : $report->content,
+                    'references' => array_key_exists('references', $data) ? $data['references'] : $report->references,
+                    'remarks' => array_key_exists('remarks', $data) ? $data['remarks'] : $report->remarks,
+                    'version' => $newVersionNumber,
+                    'status' => ReportStatus::Resubmitted,
+                    'submitted_at' => $submittedAt,
+                    'is_late' => $isLate,
+                    'ai_status' => 'processing',
                 ]);
-            }
 
-            $report->update([
-                'title' => $data['title'] ?? $report->title,
-                'content' => array_key_exists('content', $data) ? $data['content'] : $report->content,
-                'references' => array_key_exists('references', $data) ? $data['references'] : $report->references,
-                'remarks' => array_key_exists('remarks', $data) ? $data['remarks'] : $report->remarks,
-                'version' => $newVersionNumber,
-                'status' => ReportStatus::Resubmitted,
-                'submitted_at' => $submittedAt,
-                'is_late' => $isLate,
-                'ai_status' => 'processing',
-            ]);
+                $changeSummary = $data['change_summary'] ?? $data['notes'] ?? 'Resubmitted with revisions.';
 
-            $changeSummary = $data['change_summary'] ?? $data['notes'] ?? 'Resubmitted with revisions.';
+                $version = $this->versionService->createSnapshot(
+                    $report,
+                    $user,
+                    notes: $data['notes'] ?? null,
+                    changeSummary: $changeSummary,
+                    versionNumber: $newVersionNumber
+                );
 
-            $version = $this->versionService->createSnapshot(
-                $report,
-                $user,
-                notes: $data['notes'] ?? null,
-                changeSummary: $changeSummary,
-                filePath: $filePath,
-                versionNumber: $newVersionNumber
-            );
+                $filePath = null;
+                if ($file) {
+                    $filePath = $this->storeVersionedFile($report, $version, $file, $user, $storedFiles);
 
-            // Log timeline
-            ReportTimeline::create([
-                'report_id' => $report->id,
-                'report_version_id' => $version->id,
-                'actor_id' => $user->id,
-                'event_type' => 'resubmitted',
-                'title' => "Revision Submitted (v{$newVersionNumber})",
-                'description' => "{$user->name} submitted revision v{$newVersionNumber}. Changes: {$changeSummary}",
-                'metadata' => [
-                    'version' => $newVersionNumber,
-                    'change_summary' => $changeSummary,
-                ],
-            ]);
+                    $version = $this->versionService->createSnapshot(
+                        $report,
+                        $user,
+                        notes: $data['notes'] ?? null,
+                        changeSummary: $changeSummary,
+                        filePath: $filePath,
+                        versionNumber: $newVersionNumber
+                    );
+                }
 
-            // Audit
-            AuditLog::forceCreate([
-                'user_id' => $user->id,
-                'action' => 'report.resubmitted',
-                'entity_type' => Report::class,
-                'entity_id' => $report->id,
-                'new_values' => [
-                    'version' => $newVersionNumber,
-                    'status' => 'resubmitted',
-                    'change_summary' => $changeSummary,
-                ],
-            ]);
+                // Log timeline
+                ReportTimeline::create([
+                    'report_id' => $report->id,
+                    'report_version_id' => $version->id,
+                    'actor_id' => $user->id,
+                    'event_type' => 'resubmitted',
+                    'title' => "Revision Submitted (v{$newVersionNumber})",
+                    'description' => "{$user->name} submitted revision v{$newVersionNumber}. Changes: {$changeSummary}",
+                    'metadata' => [
+                        'version' => $newVersionNumber,
+                        'change_summary' => $changeSummary,
+                    ],
+                ]);
 
-            // Transition to under_review
-            $report->update(['status' => ReportStatus::UnderReview]);
+                // Audit
+                AuditLog::forceCreate([
+                    'user_id' => $user->id,
+                    'action' => 'report.resubmitted',
+                    'entity_type' => Report::class,
+                    'entity_id' => $report->id,
+                    'new_values' => [
+                        'version' => $newVersionNumber,
+                        'status' => 'resubmitted',
+                        'change_summary' => $changeSummary,
+                    ],
+                ]);
 
-            return $report->fresh(['files', 'task', 'employee', 'versions']);
+                // Transition to under_review
+                $report->update(['status' => ReportStatus::UnderReview]);
+
+                return $report->fresh(['files', 'task', 'employee', 'versions']);
+            });
         });
 
         $this->recalculateFromReport($resubmitted, 'report_resubmission');

@@ -157,7 +157,7 @@ export default function AdminAuditTrailPage() {
                             <p className="text-[11px] text-slate-400">{humanise(entry.entity_type)}</p>
                           ) : null}
                         </Td>
-                        <Td className="text-slate-500 text-xs font-mono">{entry.ip_address ?? '—'}</Td>
+                        <Td className="text-slate-500 text-xs">{entry.ip_address ?? '—'}</Td>
                         <Td>
                           {entry.changes.length > 0 || entry.metadata ? (
                             <Button
@@ -183,7 +183,7 @@ export default function AdminAuditTrailPage() {
                               <p className="font-bold text-slate-700 mb-1">Changes</p>
                               <ul className="space-y-1">
                                 {entry.changes.map((change, index) => (
-                                  <li key={index} className="font-mono text-slate-600">
+                                  <li key={index} className="text-slate-600">
                                     {change.field}: <span className="text-red-600 line-through">{change.old ?? 'null'}</span>{' '}
                                     → <span className="text-emerald-700">{change.new ?? 'null'}</span>
                                   </li>
@@ -194,7 +194,7 @@ export default function AdminAuditTrailPage() {
                           {entry.metadata ? (
                             <div>
                               <p className="font-bold text-slate-700 mb-1">Metadata</p>
-                              <pre className="font-mono text-[11px] text-slate-600 whitespace-pre-wrap break-all">
+                              <pre className="text-[11px] text-slate-600 whitespace-pre-wrap break-all">
                                 {JSON.stringify(entry.metadata, null, 2)}
                               </pre>
                             </div>

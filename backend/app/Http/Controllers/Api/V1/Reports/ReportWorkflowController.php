@@ -6,11 +6,13 @@ use App\Http\Controllers\Controller;
 use App\Models\Report;
 use App\Models\ReportReviewComment;
 use App\Services\Reports\ReportReviewService;
+use App\Services\Reports\ReportFileAccessService;
 use App\Services\Reports\ReportVersionService;
 use App\Services\Reports\ReportWorkflowService;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class ReportWorkflowController extends Controller
 {
@@ -18,6 +20,7 @@ class ReportWorkflowController extends Controller
         protected ReportWorkflowService $workflowService,
         protected ReportReviewService $reviewService,
         protected ReportVersionService $versionService,
+        protected ReportFileAccessService $fileAccessService,
     ) {}
 
     /**
@@ -168,6 +171,23 @@ class ReportWorkflowController extends Controller
         $archived = $this->workflowService->archive($request->user(), $report);
 
         return ApiResponse::success('Report archived successfully.', $archived);
+    }
+
+    /**
+     * GET /api/v1/reports/{report}/files/{file}
+     *
+     * Streams an attachment for every role allowed to view the report. The
+     * service re-checks the report policy, Department Head department scope,
+     * and the file-to-report relationship before touching storage.
+     */
+    public function file(Request $request, Report $report, int $file): StreamedResponse|JsonResponse
+    {
+        return $this->fileAccessService->response(
+            $request->user(),
+            $report,
+            $file,
+            $request->boolean('download'),
+        );
     }
 
     /**

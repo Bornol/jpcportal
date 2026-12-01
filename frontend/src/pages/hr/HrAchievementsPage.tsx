@@ -409,7 +409,7 @@ export default function HrAchievementsPage() {
                         <Td className="text-slate-500">{row.department ?? '—'}</Td>
                         <Td>
                           <p className="text-slate-800 break-words">{row.achievement_title ?? row.badge_name ?? '—'}</p>
-                          <p className="text-[11px] font-mono text-slate-400">{row.badge_code ?? '—'}</p>
+                          <p className="text-[11px] text-slate-400">{row.badge_code ?? '—'}</p>
                           {row.recommended_by ? (
                             <p className="text-[11px] text-slate-500 break-words whitespace-normal">
                               Recommended by {row.recommended_by}
@@ -570,7 +570,7 @@ export default function HrAchievementsPage() {
               <div>
                 <dt className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Achievement</dt>
                 <dd className="text-slate-800 font-semibold">{detail.achievement_title ?? detail.badge_name ?? '—'}</dd>
-                <dd className="text-slate-500 text-xs">{humanise(detail.badge_code)}{detail.badge_code ? <span className="font-mono"> · {detail.badge_code}</span> : ''}</dd>
+                <dd className="text-slate-500 text-xs">{humanise(detail.badge_code)}{detail.badge_code ? <span> · {detail.badge_code}</span> : ''}</dd>
                 <dd className="flex flex-wrap gap-1 mt-1">
                   {(detail.badge_category ?? detail.category) ? <Badge tone="info">{humanise(detail.badge_category ?? detail.category)}</Badge> : null}
                   {(detail.badge_tier ?? detail.tier) ? <Badge tone="neutral">{humanise(detail.badge_tier ?? detail.tier)}</Badge> : null}

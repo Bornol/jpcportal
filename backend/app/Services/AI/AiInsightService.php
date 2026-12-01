@@ -146,6 +146,175 @@ class AiInsightService
         ]);
     }
 
+    /**
+     * Generate an institution-wide executive insight from real, aggregated
+     * metrics (the same figures shown in the Executive Report). The metrics
+     * are supplied as evidence, never invented by the model. Requires a real
+     * (non-fake) AI provider; the resulting row is stored as an EXECUTIVE_INSIGHT
+     * with institution scope so the report can display only genuine AI output.
+     *
+     * @param  array<string, mixed>  $metrics
+     */
+    public function generateExecutiveInsight(array $metrics, $adminUser = null): AiInsight
+    {
+        $this->ensureRealProviderConfigured();
+        if ($this->provider === null) {
+            throw new AiProviderConfigurationException('AI provider service is unavailable for insight generation.');
+        }
+
+        $evidence = $this->executiveEvidence($metrics);
+        $period = (string) ($evidence['period'] ?? now()->format('Y-m'));
+
+        $system = implode("\n", [
+            'You are generating an advisory executive insight for a Philippine college performance monitoring system (JPC EPMS).',
+            'Use ONLY the authorized institutional metrics provided as JSON. Never invent numbers, names, departments, dates, or events.',
+            'Produce a concise executive summary followed by "Key observations" and "Actionable recommendations".',
+            'Base every observation and recommendation on the supplied figures; if a metric is absent, say it is unavailable instead of guessing.',
+            'Do not claim one count is larger than another unless the supplied numbers actually show that; treat overdue and completed counts as subsets of the total.',
+            'Recommendations must be practical, require human/Admin verification, and must not be automated employment decisions.',
+            'Never predict future employee performance or make hiring, firing, promotion, demotion, discipline, or salary decisions.',
+            'Do not mention AI providers, model names, API keys, endpoints, integration status, or technical errors.',
+            'Return plain text with short labelled sections and keep it under 250 words.',
+        ]);
+
+        $userPrompt = implode("\n", [
+            'Authorized institutional performance metrics (JSON):',
+            json_encode($evidence['records'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+            '',
+            'Write the executive insight now, grounded strictly in these metrics.',
+        ]);
+
+        $request = new AiRequest(
+            model: (string) (config('ai_reports.ai.model') ?: 'gpt-4o-mini'),
+            maxTokens: (int) config('ai_reports.ai.http.max_tokens', 2048),
+            temperature: (float) config('ai_reports.ai.http.temperature', 0.2),
+            expectJson: false,
+            metadata: ['analysis_type' => 'executive_insight', 'insight_type' => AiInsightType::EXECUTIVE_INSIGHT->value],
+        );
+
+        $completion = $this->provider->complete($system, $userPrompt, $request);
+        $content = trim($completion->text);
+        if ($content === '') {
+            throw new \RuntimeException('AI executive insight generation returned an empty response.');
+        }
+
+        $provenance = [
+            'generator' => 'AiInsightService/generateExecutiveInsight',
+            'provider' => $completion->provider !== '' ? $completion->provider : $this->providerName(),
+            'model' => $completion->model ?: (string) config('ai_reports.ai.model', ''),
+            'generated_by_user_id' => $adminUser?->id,
+            'generated_at' => now()->toIso8601String(),
+            'period' => $period,
+            'scope' => 'institution',
+            'kind' => 'executive_report',
+            'evidence_source_types' => $evidence['source_types'],
+            'source_record_refs' => $evidence['source_refs'],
+            'missing_information' => $evidence['missing_information'],
+            'human_verification_required' => true,
+            'advisory_only' => true,
+            'no_future_prediction' => true,
+            'no_employment_decision' => true,
+        ];
+
+        return AiInsight::create([
+            'employee_id' => null,
+            'department_id' => null,
+            'type' => AiInsightType::EXECUTIVE_INSIGHT,
+            'content' => $content,
+            'metadata' => [
+                'provenance' => $provenance,
+                'source' => $provenance,
+                'metrics_snapshot' => $evidence['records'],
+            ],
+            'generated_at' => now(),
+        ]);
+    }
+
+    /**
+     * Shape the executive dashboard metrics into a bounded evidence payload.
+     *
+     * @param  array<string, mixed>  $metrics
+     * @return array<string, mixed>
+     */
+    private function executiveEvidence(array $metrics): array
+    {
+        $kpis = (array) ($metrics['kpis'] ?? []);
+        $institution = (array) ($metrics['institution'] ?? []);
+        $alerts = (array) ($metrics['critical_alerts'] ?? []);
+
+        $pick = static function (array $source, array $keys): array {
+            $out = [];
+            foreach ($keys as $key) {
+                if (array_key_exists($key, $source) && is_scalar($source[$key])) {
+                    $out[$key] = $source[$key];
+                }
+            }
+
+            return $out;
+        };
+
+        $records = [
+            'institution' => $pick($institution, ['name', 'academic_year', 'academic_year_status', 'current_term']),
+            'period' => $institution['current_term'] ?? now()->format('Y-m'),
+            'metrics' => $pick($kpis, [
+                'total_employees',
+                'active_employees',
+                'total_departments',
+                'total_tasks',
+                'completed_tasks',
+                'pending_tasks',
+                'overdue_tasks',
+                'completion_rate',
+                'on_time_rate',
+                'in_progress_tasks',
+                'late_tasks',
+                'submitted_reports',
+                'pending_reviews',
+                'approved_reports',
+                'revision_required',
+                'reports_rejected',
+                'reports_under_review',
+                'reports_late',
+                'approval_rate',
+                'avg_kpi_achievement',
+            ]),
+            'department_performance' => collect($metrics['department_performance'] ?? [])
+                ->take(20)
+                ->map(fn ($department) => is_array($department) ? $pick($department, [
+                    'name', 'code', 'employees_count', 'tasks_count', 'completed_count',
+                    'overdue_count', 'reports_count', 'completion_rate', 'rank',
+                ]) : null)
+                ->filter()
+                ->values()
+                ->all(),
+            'critical_alert_counts' => $pick($alerts, [
+                'pending_reviews_count',
+                'revision_count',
+                'open_escalations_count',
+                'ocr_failed_count',
+            ]),
+        ];
+
+        $hasData = (int) ($kpis['total_employees'] ?? 0) > 0
+            || (int) ($kpis['total_tasks'] ?? 0) > 0
+            || (int) ($kpis['submitted_reports'] ?? 0) > 0;
+
+        if (! $hasData) {
+            throw new \InvalidArgumentException('No institutional performance data is available for AI insight generation.');
+        }
+
+        return [
+            'records' => $records,
+            'period' => (string) $records['period'],
+            'source_types' => ['institution_metrics', 'task_assignments', 'reports', 'departments'],
+            'source_refs' => [
+                ['type' => 'institution', 'scope' => 'all_departments'],
+                ['type' => 'academic_term', 'period' => $records['period']],
+            ],
+            'missing_information' => [],
+        ];
+    }
+
     /** @return array<string,mixed> */
     private function collectEvidence(?Employee $employee, ?Report $report, string $period, $adminUser): array
     {

@@ -141,7 +141,14 @@ export function CalendarEventDetails({
                 {event.completed_at ? formatEventDate(event.completed_at) : 'Not completed'}
               </Detail>
               <Detail label="Task status">{humanise(event.task_status ?? event.status)}</Detail>
+              {event.progress !== null && event.progress !== undefined ? (
+                <Detail label="Recorded progress">{Math.round(event.progress)}%</Detail>
+              ) : null}
             </>
+          ) : null}
+
+          {event.related_task_id ? (
+            <Detail label="Related task">Task #{event.related_task_id}</Detail>
           ) : null}
 
           {event.detail?.audience_type ? (

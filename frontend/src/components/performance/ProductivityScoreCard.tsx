@@ -42,7 +42,7 @@ export const ProductivityScoreCard: React.FC<ProductivityScoreCardProps> = ({
 
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 my-3">
         <div className="flex items-baseline gap-2">
-          <span className="text-4xl sm:text-5xl font-extrabold text-gray-900 tracking-tight font-mono">
+          <span className="text-4xl sm:text-5xl font-extrabold text-gray-900 tracking-tight">
             {score.toFixed(1)}%
           </span>
           <span className="text-xs font-semibold text-gray-600">/ 100%</span>

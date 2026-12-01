@@ -57,7 +57,7 @@ export function SimilarityCard({ similarity, loading }: Props) {
           <span className={`px-3 py-1 rounded-full text-xs font-extrabold uppercase tracking-wider ${badgeColor}`}>
             {similarity.risk_level.replace('_', ' ')}
           </span>
-          <span className="text-xl font-black text-gray-900 font-mono">
+          <span className="text-xl font-black text-gray-900">
             {similarity.overall_similarity_score}%
           </span>
         </div>
@@ -102,7 +102,7 @@ export function SimilarityCard({ similarity, loading }: Props) {
 
                 <div className="flex items-center gap-2 flex-shrink-0">
                   <span
-                    className={`text-xs font-black font-mono px-2.5 py-1 rounded-xl ${
+                    className={`text-xs font-black  px-2.5 py-1 rounded-xl ${
                       c.similarity_score >= 80
                         ? 'bg-red-100 text-red-700'
                         : c.similarity_score >= 50

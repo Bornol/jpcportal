@@ -4,12 +4,11 @@ import {
   getAdminKpiTargets,
   updateAdminKpiTarget,
 } from '../../services/adminDashboardService'
-import type { KpiTargetItem, KpiTargetPayload } from '../../services/adminDashboardService'
+import type { KpiTargetPayload } from '../../services/adminDashboardService'
 import { useAdminResource } from '../../hooks/useAdminResource'
 import {
   AdminPage,
   Button,
-  EmptyState,
   ErrorPanel,
   Field,
   FilterBar,
@@ -19,18 +18,18 @@ import {
   Panel,
   Select,
   StatCard,
-  StatusBadge,
-  Table,
-  Td,
   Textarea,
   TextInput,
-  Th,
-  humanise,
   num,
   pct,
-  shortDate,
 } from '../../components/admin/AdminUi'
 import { DonutChart } from '../../components/admin/AdminCharts'
+import {
+  KpiTargetDetails,
+  KpiTargetTable,
+  normaliseAdminKpiTarget,
+} from '../../components/targets/KpiTargetRegister'
+import type { UnifiedKpiTarget } from '../../components/targets/KpiTargetRegister'
 
 /**
  * Admin section 6 - KPI targets.
@@ -71,21 +70,21 @@ const emptyForm: FormState = {
   department_head_id: '',
 }
 
-function formFromTarget(target: KpiTargetItem): FormState {
+function formFromTarget(target: UnifiedKpiTarget): FormState {
   return {
-    title: target.kpi ?? '',
+    title: target.title,
     description: target.description ?? '',
-    department_id: target.department_id ? String(target.department_id) : '',
-    academic_year_id: target.academic_year_id ? String(target.academic_year_id) : '',
-    target_value: target.target === null || target.target === undefined ? '' : String(target.target),
-    target_unit: target.target_unit ?? '',
-    start_date: target.start_date ?? '',
-    end_date: target.end_date ?? '',
-    department_head_id: target.employee_id ? String(target.employee_id) : '',
+    department_id: target.departmentId ? String(target.departmentId) : '',
+    academic_year_id: target.academicYearId ? String(target.academicYearId) : '',
+    target_value: target.targetValue === null ? '' : String(target.targetValue),
+    target_unit: target.targetUnit ?? '',
+    start_date: target.startDate ?? '',
+    end_date: target.endDate ?? '',
+    department_head_id: target.employeeId ? String(target.employeeId) : '',
   }
 }
 
-export default function AdminKpiTargetsPage() {
+export default function AdminKpiTargetsPage({ embedded = false }: { embedded?: boolean } = {}) {
   const [departmentId, setDepartmentId] = useState('')
   const [academicYearId, setAcademicYearId] = useState('')
   const [status, setStatus] = useState('')
@@ -109,7 +108,7 @@ export default function AdminKpiTargetsPage() {
   const [dialogOpen, setDialogOpen] = useState(false)
   const [dialogMode, setDialogMode] = useState<DialogMode>('create')
   const [editingId, setEditingId] = useState<number | null>(null)
-  const [viewTarget, setViewTarget] = useState<KpiTargetItem | null>(null)
+  const [viewTarget, setViewTarget] = useState<UnifiedKpiTarget | null>(null)
   const [form, setForm] = useState<FormState>(emptyForm)
   const [saving, setSaving] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
@@ -133,17 +132,17 @@ export default function AdminKpiTargetsPage() {
       form.department_head_id &&
       !filtered.some((head) => String(head.id) === form.department_head_id) &&
       viewTarget &&
-      String(viewTarget.employee_id) === form.department_head_id
+      String(viewTarget.employeeId) === form.department_head_id
     ) {
       return [
         ...filtered,
         {
-          id: viewTarget.employee_id,
-          employee_id: viewTarget.employee_id,
-          name: viewTarget.employee_name,
-          employee_number: viewTarget.employee_number,
-          department_id: viewTarget.department_id,
-          department_name: viewTarget.department_name,
+          id: viewTarget.employeeId ?? 0,
+          employee_id: viewTarget.employeeId ?? 0,
+          name: viewTarget.employeeName ?? '',
+          employee_number: viewTarget.employeeNumber ?? '',
+          department_id: viewTarget.departmentId ?? 0,
+          department_name: viewTarget.departmentName ?? '',
         },
       ]
     }
@@ -161,7 +160,7 @@ export default function AdminKpiTargetsPage() {
     setDialogOpen(true)
   }
 
-  const openView = (target: KpiTargetItem) => {
+  const openView = (target: UnifiedKpiTarget) => {
     setDialogMode('view')
     setEditingId(target.id)
     setViewTarget(target)
@@ -170,7 +169,7 @@ export default function AdminKpiTargetsPage() {
     setDialogOpen(true)
   }
 
-  const openEdit = (target: KpiTargetItem) => {
+  const openEdit = (target: UnifiedKpiTarget) => {
     setDialogMode('edit')
     setEditingId(target.id)
     setViewTarget(target)
@@ -270,8 +269,8 @@ export default function AdminKpiTargetsPage() {
 
   return (
     <AdminPage
-      title="KPI Targets"
-      subtitle="Institution KPI tracking with derived achievement"
+      title={embedded ? undefined : 'KPI Targets'}
+      subtitle={embedded ? undefined : 'Institution KPI tracking with derived achievement'}
       actions={
         <Button onClick={openCreate} disabled={!data}>
           + Create KPI Target
@@ -444,34 +443,15 @@ export default function AdminKpiTargetsPage() {
           </div>
 
           <Panel title="KPI target register" description={`${data.meta.total} targets`}>
-            {data.items.length === 0 ? (
-              <EmptyState title="No targets match these filters" message="Try clearing a filter to widen the search." />
-            ) : (
-              <>
-                <Table>
-                  <thead>
-                    <tr>
-                      <Th>Employee</Th>
-                      <Th>Department</Th>
-                      <Th>KPI</Th>
-                      <Th className="text-right">Target</Th>
-                      <Th className="text-right">Actual</Th>
-                      <Th className="text-right">Achievement</Th>
-                      <Th className="text-right">Tasks</Th>
-                      <Th>Derived status</Th>
-                      <Th>Period end</Th>
-                      <Th className="text-right">Actions</Th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {data.items.map((target) => (
-                      <TargetRow key={target.id} target={target} onView={openView} onEdit={openEdit} />
-                    ))}
-                  </tbody>
-                </Table>
-                <Pagination meta={data.meta} onPageChange={setPage} />
-              </>
-            )}
+            <KpiTargetTable
+              targets={data.items.map(normaliseAdminKpiTarget)}
+              role="admin"
+              onView={openView}
+              onEdit={openEdit}
+              emptyTitle="No targets match these filters"
+              emptyMessage="Try clearing a filter to widen the search."
+            />
+            {data.items.length > 0 ? <Pagination meta={data.meta} onPageChange={setPage} /> : null}
           </Panel>
         </div>
       )}
@@ -590,114 +570,5 @@ export default function AdminKpiTargetsPage() {
         )}
       </Modal>
     </AdminPage>
-  )
-}
-
-function KpiTargetDetails({ target }: { target: KpiTargetItem }) {
-  const rows: Array<{ label: string; value: string }> = [
-    { label: 'KPI title', value: target.kpi || '—' },
-    { label: 'Description', value: target.description || '—' },
-    { label: 'Department', value: target.department_name || '—' },
-    { label: 'Academic year', value: target.academic_year_name || '—' },
-    { label: 'Responsible department head', value: target.employee_name || '—' },
-    { label: 'Employee number', value: target.employee_number || '—' },
-    { label: 'Target', value: `${num(target.target)}${target.target_unit ? ` ${target.target_unit}` : ''}` },
-    { label: 'Actual', value: target.actual === null ? '— (no linked task data)' : num(target.actual) },
-    { label: 'Achievement', value: pct(target.achievement_pct) },
-    { label: 'Linked tasks', value: `${num(target.tasks_completed)} of ${num(target.tasks_total)} completed` },
-    { label: 'Start date', value: shortDate(target.start_date) },
-    { label: 'Due date', value: shortDate(target.end_date) },
-  ]
-
-  return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center gap-2">
-        <StatusBadge status={target.derived_status} />
-        {target.derived_status !== target.stored_status ? (
-          <span className="text-xs text-slate-500">Stored status: {humanise(target.stored_status)}</span>
-        ) : null}
-      </div>
-      <dl className="divide-y divide-slate-100">
-        {rows.map((row) => (
-          <div key={row.label} className="grid grid-cols-1 sm:grid-cols-3 gap-1 py-2.5">
-            <dt className="text-[11px] font-bold uppercase tracking-wider text-slate-500">{row.label}</dt>
-            <dd className="sm:col-span-2 text-sm text-slate-800 break-words">{row.value}</dd>
-          </div>
-        ))}
-      </dl>
-    </div>
-  )
-}
-
-function TargetRow({
-  target,
-  onView,
-  onEdit,
-}: {
-  target: KpiTargetItem
-  onView: (target: KpiTargetItem) => void
-  onEdit: (target: KpiTargetItem) => void
-}) {
-  return (
-    <tr className="border-b border-slate-100 last:border-0">
-      <Td>
-        <p className="font-semibold text-slate-800">{target.employee_name}</p>
-        <p className="text-[11px] text-slate-400">{target.employee_number}</p>
-      </Td>
-      <Td className="text-slate-500">{target.department_name}</Td>
-      <Td>
-        <p className="font-medium text-slate-800">{target.kpi}</p>
-        {target.description ? (
-          <p className="text-[11px] text-slate-400 max-w-xs">{target.description}</p>
-        ) : null}
-      </Td>
-      <Td className="text-right tabular-nums">
-        {num(target.target)}
-        {target.target_unit ? <span className="text-[11px] text-slate-400"> {target.target_unit}</span> : null}
-      </Td>
-      <Td className="text-right tabular-nums">
-        {target.actual === null ? (
-          <span className="text-slate-400" title="No linked task data">
-            &mdash;
-          </span>
-        ) : (
-          num(target.actual)
-        )}
-      </Td>
-      <Td className="text-right tabular-nums font-bold">
-        {pct(target.achievement_pct)}
-        {target.tasks_total > 0 ? (
-          <p className="text-[10px] font-normal text-slate-400">
-            {target.tasks_completed}/{target.tasks_total} tasks
-          </p>
-        ) : null}
-      </Td>
-      <Td className="text-right tabular-nums">{num(target.tasks_total)}</Td>
-      <Td>
-        <StatusBadge status={target.derived_status} />
-        {target.derived_status !== target.stored_status ? (
-          <p className="text-[10px] text-slate-400 mt-1">stored: {target.stored_status}</p>
-        ) : null}
-      </Td>
-      <Td className="text-slate-500 text-xs">{shortDate(target.end_date)}</Td>
-      <Td className="text-right">
-        <div className="flex justify-end gap-1">
-          <button
-            type="button"
-            onClick={() => onView(target)}
-            className="rounded-md px-2 py-1 text-xs font-bold text-slate-600 hover:bg-slate-100"
-          >
-            View
-          </button>
-          <button
-            type="button"
-            onClick={() => onEdit(target)}
-            className="rounded-md px-2 py-1 text-xs font-bold text-jpc-700 hover:bg-jpc-50"
-          >
-            Edit
-          </button>
-        </div>
-      </Td>
-    </tr>
   )
 }

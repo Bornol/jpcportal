@@ -63,12 +63,14 @@ import AdminExecutiveDashboardPage from './pages/admin/AdminExecutiveDashboardPa
 import AdminExecutiveReportPage from './pages/admin/AdminExecutiveReportPage'
 import AdminPerformanceOverviewPage from './pages/admin/AdminPerformanceOverviewPage'
 import AdminKpiTargetsPage from './pages/admin/AdminKpiTargetsPage'
+import AdminPlanningKpiPage from './pages/admin/AdminPlanningKpiPage'
 import AdminTargetAdjustmentsPage from './pages/admin/AdminTargetAdjustmentsPage'
 import AdminPasswordChangeRequestsPage from './pages/admin/AdminPasswordChangeRequestsPage'
 import AdminEmployeeProgressPage from './pages/admin/AdminEmployeeProgressPage'
-import AdminTaskMonitoringPage from './pages/admin/AdminTaskMonitoringPage'
 import AdminTaskCreatePage from './pages/admin/AdminTaskCreatePage'
 import AdminReportMonitoringPage from './pages/admin/AdminReportMonitoringPage'
+import AdminTaskMonitoringPage from './pages/admin/AdminTaskMonitoringPage'
+import AdminInstitutionMonitoringPage from './pages/admin/AdminInstitutionMonitoringPage'
 import AdminAchievementsPage from './pages/admin/AdminAchievementsPage'
 import AdminNotificationsPage from './pages/admin/AdminNotificationsPage'
 import AdminPeoplePage from './pages/admin/AdminPeoplePage'
@@ -80,7 +82,6 @@ import AdminPlatformStatusPage from './pages/admin/AdminPlatformStatusPage'
 import AdminDepartmentsPage from './pages/admin/AdminDepartmentsPage'
 import AdminDepartmentDetailPage from './pages/admin/AdminDepartmentDetailPage'
 import AdminPeopleRolesPage from './pages/admin/AdminPeopleRolesPage'
-import AdminReportsPage from './pages/admin/AdminReportsPage'
 import AdminReportDetailPage from './pages/admin/AdminReportDetailPage'
 import AdminAiAssistantPage from './pages/admin/AdminAiAssistantPage'
 import AdminAiMonitoringPage from './pages/admin/AdminAiMonitoringPage'
@@ -135,7 +136,9 @@ import { ReportExportsPage } from './pages/Reporting/ReportExportsPage'
  * Entry for the legacy `/employees` and `/departments` portals.
  *
  * Admins are routed to the unified People Management tab; HR keeps the
- * original dedicated pages (HR Monitoring uses `/employees` daily).
+ * original HR pages. Department Heads and Employees do not hold the HR
+ * dashboard permission the HR-only list endpoints require, so they are sent to
+ * their own role portal instead of hitting a 403.
  */
 function PeopleRouteEntry({ tab, fallback }: { tab: 'employees' | 'departments' | 'accounts'; fallback: React.ReactNode }) {
   const { user } = useAuth()
@@ -144,7 +147,48 @@ function PeopleRouteEntry({ tab, fallback }: { tab: 'employees' | 'departments' 
     return <Navigate replace to={`${PATHS.adminPeople}?tab=${tab}`} />
   }
 
+  if (tab === 'employees' && user?.role === 'department_head') {
+    return <Navigate replace to={PATHS.departmentHeadEmployees} />
+  }
+
+  if (tab === 'employees' && user?.role === 'employee') {
+    return <Navigate replace to={PATHS.employeeProfile} />
+  }
+
   return <>{fallback}</>
+}
+
+/**
+ * The legacy `/targets` and `/tasks` pages are HR/manager surfaces (the
+ * targets page reads HR-only endpoints). Route other roles to their own
+ * scoped pages so direct links never produce a 403 or an unscoped list.
+ */
+function TargetsRouteEntry() {
+  const { user } = useAuth()
+
+  if (user?.role === 'department_head') {
+    return <Navigate replace to={PATHS.departmentHeadTargets} />
+  }
+
+  if (user?.role === 'employee') {
+    return <Navigate replace to={PATHS.employeeTargets} />
+  }
+
+  return <TargetsPage />
+}
+
+function TasksRouteEntry() {
+  const { user } = useAuth()
+
+  if (user?.role === 'department_head') {
+    return <Navigate replace to={PATHS.departmentHeadTasks} />
+  }
+
+  if (user?.role === 'employee') {
+    return <Navigate replace to={PATHS.employeeTasks} />
+  }
+
+  return <TasksPage />
 }
 
 export default function App() {
@@ -191,7 +235,7 @@ export default function App() {
             path={PATHS.targets}
             element={
               <ProtectedRoute permission="targets.view">
-                <TargetsPage />
+                <TargetsRouteEntry />
               </ProtectedRoute>
             }
           />
@@ -199,7 +243,7 @@ export default function App() {
             path={PATHS.tasks}
             element={
               <ProtectedRoute permission="tasks.view">
-                <TasksPage />
+                <TasksRouteEntry />
               </ProtectedRoute>
             }
           />
@@ -514,6 +558,14 @@ export default function App() {
             }
           />
           <Route
+            path={PATHS.adminPlanning}
+            element={
+              <ProtectedRoute role="admin">
+                <AdminPlanningKpiPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
             path={PATHS.adminKpiTargets}
             element={
               <ProtectedRoute role="admin">
@@ -545,11 +597,38 @@ export default function App() {
               </ProtectedRoute>
             }
           />
+          {/* Parent menu route lands on the first independent module. */}
+          <Route
+            path={PATHS.adminMonitoringCenter}
+            element={
+              <ProtectedRoute role="admin">
+                <Navigate replace to={PATHS.adminReportMonitoring} />
+              </ProtectedRoute>
+            }
+          />
+          {/* Three independent monitoring pages; each owns its own route and
+              only renders data for its own module. */}
+          <Route
+            path={PATHS.adminReportMonitoring}
+            element={
+              <ProtectedRoute role="admin" permission="reports.view">
+                <AdminReportMonitoringPage />
+              </ProtectedRoute>
+            }
+          />
           <Route
             path={PATHS.adminTaskMonitoring}
             element={
-              <ProtectedRoute role="admin">
+              <ProtectedRoute role="admin" permission="tasks.view">
                 <AdminTaskMonitoringPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path={PATHS.adminInstitutionMonitoring}
+            element={
+              <ProtectedRoute role="admin" permission="reports.view">
+                <AdminInstitutionMonitoringPage />
               </ProtectedRoute>
             }
           />
@@ -558,14 +637,6 @@ export default function App() {
             element={
               <ProtectedRoute role="admin">
                 <AdminTaskCreatePage />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path={PATHS.adminReportMonitoring}
-            element={
-              <ProtectedRoute role="admin">
-                <AdminReportMonitoringPage />
               </ProtectedRoute>
             }
           />
@@ -677,7 +748,7 @@ export default function App() {
             path={PATHS.adminReports}
             element={
               <ProtectedRoute role="admin">
-                <AdminReportsPage />
+                <Navigate replace to={PATHS.adminInstitutionMonitoring} />
               </ProtectedRoute>
             }
           />

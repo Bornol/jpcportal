@@ -220,7 +220,21 @@ class UnifiedCalendarApiTest extends TestCase
         $events = collect($this->getJson('/api/v1/calendar?from='.$date.'&to='.$date.'&category=tasks')->assertOk()->json('data.events'));
 
         $this->assertNotEmpty($events);
-        $this->assertTrue($events->every(fn (array $event) => in_array($event['category'], ['task_start', 'task_deadline'], true)));
+        $this->assertTrue($events->every(fn (array $event) => in_array($event['category'], ['task', 'task_start', 'task_deadline'], true)));
+    }
+
+    public function test_calendar_uses_the_configured_school_timezone_for_its_default_window(): void
+    {
+        config(['jpc.timezone' => 'Asia/Manila']);
+
+        $employee = $this->employeeUser(Department::factory()->create());
+        $this->loginAs($employee->user);
+
+        $meta = $this->getJson('/api/v1/calendar')->assertOk()->json('data.meta');
+
+        $this->assertSame('Asia/Manila', $meta['timezone']);
+        $this->assertSame(now('Asia/Manila')->startOfMonth()->toDateString(), $meta['from']);
+        $this->assertSame(now('Asia/Manila')->endOfMonth()->toDateString(), $meta['to']);
     }
 
     private function eventId(string $prefixed): int

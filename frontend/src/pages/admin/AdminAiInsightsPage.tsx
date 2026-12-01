@@ -184,15 +184,17 @@ export default function AdminAiInsightsPage() {
             ) : null}
           </Panel>
 
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-7 gap-4">
-            <StatCard label="Insights stored" value={num(counts.total)} />
-            <StatCard label="Reports analyzed" value={num(data.reports_analyzed)} tone="info" />
-            <StatCard label="Validations" value={num(validation.total)} tone="info" />
-            <StatCard label="Passed" value={num(validation.passed)} tone="ok" />
-            <StatCard label="Warnings" value={num(validation.warning)} tone="warn" />
-            <StatCard label="Failed" value={num(validation.failed)} tone="danger" />
-            <StatCard label="Average score" value={pct(validation.avg_score, 2)} tone="info" />
-          </div>
+          <section className="admin-ai-kpi-section mx-auto w-full min-w-0" aria-label="AI insights summary">
+            <div className="admin-ai-kpi-grid">
+              <StatCard label="Insights stored" value={num(counts.total)} />
+              <StatCard label="Reports analyzed" value={num(data.reports_analyzed)} tone="info" />
+              <StatCard label="Validations" value={num(validation.total)} tone="info" />
+              <StatCard label="Passed" value={num(validation.passed)} tone="ok" />
+              <StatCard label="Warnings" value={num(validation.warning)} tone="warn" />
+              <StatCard label="Failed" value={num(validation.failed)} tone="danger" />
+              <StatCard label="Average score" value={pct(validation.avg_score, 2)} tone="info" />
+            </div>
+          </section>
 
           {hasSample ? (
             <SampleDataNotice title="Development Sample Data Notice">
@@ -372,7 +374,7 @@ function InsightRow({ row }: { row: AiInsightItem }) {
           </Button>
         ) : null}
         {row.metadata && open ? (
-          <pre className="mt-2 font-mono text-[10px] text-slate-500 bg-slate-50 rounded-lg p-2 whitespace-pre-wrap break-all">
+          <pre className="mt-2 text-[10px] text-slate-500 bg-slate-50 rounded-lg p-2 whitespace-pre-wrap break-all">
             {JSON.stringify(row.metadata, null, 2)}
           </pre>
         ) : null}

@@ -102,17 +102,27 @@ export default function EmployeeReportsPage() {
   const [reportType, setReportType] = useState('')
   const [page, setPage] = useState(1)
 
-  const load = async () => {
+  interface LoadOverrides {
+    page?: number
+    search?: string
+    status?: string
+    ai_summary_status?: string
+    report_type?: string
+  }
+
+  // Accept explicit overrides so buttons that clear filters do not reuse the
+  // stale closure captured before React applies the new state.
+  const load = async (overrides: LoadOverrides = {}) => {
     setLoading(true)
     setError(null)
     try {
       const response = await getMyReports({
-        page,
+        page: overrides.page ?? page,
         per_page: 10,
-        search: search || undefined,
-        status: status || undefined,
-        ai_summary_status: aiSummaryStatus || undefined,
-        report_type: reportType || undefined,
+        search: (overrides.search ?? search) || undefined,
+        status: (overrides.status ?? status) || undefined,
+        ai_summary_status: (overrides.ai_summary_status ?? aiSummaryStatus) || undefined,
+        report_type: (overrides.report_type ?? reportType) || undefined,
       })
       const data = response.data as unknown as { reports?: EmployeeReportListItem[]; meta?: PaginationMeta }
       setReports(Array.isArray(data?.reports) ? data.reports : [])
@@ -138,7 +148,7 @@ export default function EmployeeReportsPage() {
   const onSearch = (e: React.FormEvent) => {
     e.preventDefault()
     setPage(1)
-    void load()
+    void load({ page: 1 })
   }
 
   return (
@@ -179,7 +189,20 @@ export default function EmployeeReportsPage() {
           </datalist>
           <div className="flex gap-2">
             <button type="submit" className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700">Search</button>
-            <button type="button" onClick={() => { setSearch(''); setStatus(''); setAiSummaryStatus(''); setReportType(''); setPage(1); setTimeout(() => void load(), 0) }} className="rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50">Reset</button>
+            <button
+              type="button"
+              onClick={() => {
+                setSearch('')
+                setStatus('')
+                setAiSummaryStatus('')
+                setReportType('')
+                setPage(1)
+                void load({ page: 1, search: '', status: '', ai_summary_status: '', report_type: '' })
+              }}
+              className="rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50"
+            >
+              Reset
+            </button>
           </div>
         </form>
       </div>

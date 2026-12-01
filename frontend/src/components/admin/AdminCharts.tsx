@@ -69,6 +69,7 @@ export function DonutChart({
   emptyMessage = 'No data for this period.',
   layout = 'inline',
   showZeroValues = false,
+  size = 'default',
 }: {
   data: ChartDatum[]
   centreLabel?: string
@@ -78,6 +79,8 @@ export function DonutChart({
   layout?: 'inline' | 'stacked'
   /** Render legend rows for categories whose value is 0. */
   showZeroValues?: boolean
+  /** Large charts use more of the card width and larger legend typography. */
+  size?: 'default' | 'large'
 }) {
   const total = data.reduce((sum, d) => sum + d.value, 0)
 
@@ -114,12 +117,20 @@ export function DonutChart({
     })
 
   return (
-    <div className={stacked ? 'flex flex-col gap-5' : 'flex flex-col sm:flex-row sm:items-center gap-6'}>
+    <div
+      className={
+        stacked
+          ? 'flex flex-col gap-5'
+          : `flex flex-col gap-6 ${size === 'large' ? 'lg:flex-row lg:items-center' : 'sm:flex-row sm:items-center'}`
+      }
+    >
       <div
         className={
           stacked
-            ? 'mx-auto w-full max-w-[210px]'
-            : 'mx-auto h-40 w-40 shrink-0 sm:mx-0 sm:h-44 sm:w-44'
+            ? `mx-auto w-full ${size === 'large' ? 'max-w-[280px]' : 'max-w-[210px]'}`
+            : `mx-auto shrink-0 sm:mx-0 ${
+                size === 'large' ? 'h-52 w-52 sm:h-60 sm:w-60' : 'h-40 w-40 sm:h-44 sm:w-44'
+              }`
         }
       >
         <svg
@@ -154,11 +165,13 @@ export function DonutChart({
           </text>
         </svg>
       </div>
-      <ul className="w-full min-w-0 space-y-1.5">
+      <ul className={`w-full min-w-0 ${size === 'large' ? 'space-y-2 text-sm' : 'space-y-1.5 text-xs'}`}>
         {legendEntries.map((entry) => (
           <li
             key={entry.key}
-            className="flex items-center justify-between gap-3 rounded-lg px-1.5 py-1 text-xs"
+            className={`flex items-center justify-between gap-3 rounded-lg px-1.5 ${
+              size === 'large' ? 'py-1.5' : 'py-1'
+            }`}
             title={`${entry.label}: ${entry.value} (${entry.percent.toFixed(1)}%)`}
           >
             <span className="flex min-w-0 items-center gap-2.5">
@@ -171,7 +184,13 @@ export function DonutChart({
             </span>
             <span className="shrink-0 text-right tabular-nums">
               <span className="font-bold text-slate-900">{entry.value}</span>
-              <span className="ml-1 text-[11px] font-semibold text-slate-500">({entry.percent.toFixed(1)}%)</span>
+              <span
+                className={`ml-1 font-semibold text-slate-500 ${
+                  size === 'large' ? 'text-xs' : 'text-[11px]'
+                }`}
+              >
+                ({entry.percent.toFixed(1)}%)
+              </span>
             </span>
           </li>
         ))}
@@ -433,10 +452,12 @@ export function RankingBars({
   rows,
   suffix = '',
   emptyMessage = 'No data to rank yet.',
+  size = 'default',
 }: {
   rows: Array<{ key: string | number; label: string; value: number | null; colour?: string }>
   suffix?: string
   emptyMessage?: string
+  size?: 'default' | 'large'
 }) {
   const usable = rows.filter((r) => r.value !== null && r.value !== undefined)
   if (usable.length === 0) {
@@ -444,11 +465,13 @@ export function RankingBars({
   }
   const max = Math.max(...usable.map((r) => r.value as number), 1)
 
+  const large = size === 'large'
+
   return (
-    <ul className="space-y-3">
+    <ul className={large ? 'space-y-4' : 'space-y-3'}>
       {rows.map((row, index) => (
         <li key={row.key}>
-          <div className="flex items-center justify-between gap-3 text-xs mb-1">
+          <div className={`flex items-center justify-between gap-3 mb-1 ${large ? 'text-sm' : 'text-xs'}`}>
             <span className="font-semibold text-slate-700 truncate">
               {index + 1}. {row.label}
             </span>
@@ -458,7 +481,7 @@ export function RankingBars({
                 : `${Number(row.value).toFixed(1)}${suffix}`}
             </span>
           </div>
-          <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
+          <div className={`rounded-full bg-slate-100 overflow-hidden ${large ? 'h-3' : 'h-2'}`}>
             <div
               className="h-full rounded-full"
               style={{

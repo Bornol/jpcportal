@@ -424,6 +424,14 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
                 ->middleware('role:admin')
                 ->name('archive');
 
+            // Shared authenticated attachment stream for Admin, HR, Department
+            // Head and Employee report workspaces. Authorization is enforced by
+            // ReportFileAccessService; no raw storage path is ever exposed.
+            Route::get('/{report}/files/{file}', [ReportWorkflowController::class, 'file'])
+                ->middleware('permission:report_files.view')
+                ->whereNumber(['report', 'file'])
+                ->name('files.show');
+
             Route::get('/{report}/timeline', [ReportWorkflowController::class, 'timeline'])
                 ->middleware('permission:reports.view')
                 ->name('timeline');
@@ -849,6 +857,8 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
 
             Route::get('/reports', [DepartmentReportController::class, 'index'])->name('reports.index');
             Route::get('/reports/{report}', [DepartmentReportController::class, 'show'])->name('reports.show');
+            Route::get('/reports/{report}/files/{file}', [DepartmentReportController::class, 'file'])
+                ->whereNumber(['report', 'file'])->name('reports.files.show');
             Route::post('/reports/{report}/review', [DepartmentReportController::class, 'review'])->name('reports.review');
 
             // Read-only Department Head view of the Admin KPI Target Register.
@@ -1061,6 +1071,8 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
 
             Route::get('/task-monitoring', [AdminMonitoringController::class, 'tasks'])->name('task-monitoring');
             Route::get('/report-monitoring', [AdminMonitoringController::class, 'reports'])->name('report-monitoring');
+            Route::post('/report-monitoring/{report}/validate', [AdminMonitoringController::class, 'validateReport'])->name('report-monitoring.validate');
+            Route::get('/report-monitoring/{report}/validation-history', [AdminMonitoringController::class, 'validationHistory'])->name('report-monitoring.validation-history');
             Route::get('/calendar', [AdminMonitoringController::class, 'calendar'])->name('calendar');
             Route::get('/monitoring-options', [AdminMonitoringController::class, 'options'])->name('monitoring-options');
 
@@ -1077,6 +1089,7 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
 
             Route::get('/ai-insights', [AdminInsightController::class, 'index'])->name('ai-insights');
             Route::post('/ai-insights/generate', [AdminInsightController::class, 'generate'])->name('ai-insights.generate');
+            Route::post('/ai-insights/generate-executive', [AdminInsightController::class, 'generateExecutive'])->name('ai-insights.generate-executive');
             Route::get('/ai-insight-options', [AdminInsightController::class, 'options'])->name('ai-insight-options');
 
             Route::get('/users', [AdminUserManagementController::class, 'index'])->name('users.index');

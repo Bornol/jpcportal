@@ -56,6 +56,8 @@ export const PATHS = {
   adminExecutiveReport: '/admin/executive-report',
   adminDepartments: '/admin/departments',
   adminDepartmentDetail: '/admin/departments/:departmentId',
+  // Parent menu route redirects to the first independent monitoring module.
+  adminMonitoringCenter: '/admin/monitoring-center',
   adminReports: '/admin/reports-center',
   adminReportDetail: '/admin/reports/:reportId',
   adminAiMonitoring: '/admin/ai',
@@ -70,12 +72,14 @@ export const PATHS = {
   // Full Admin Dashboard sections (all API-backed, no hardcoded metrics)
   adminPerformanceOverview: '/admin/performance',
   adminKpiTargets: '/admin/kpi-targets',
+  adminPlanning: '/admin/planning',
   adminTargetAdjustments: '/admin/target-adjustments',
   adminPasswordRequests: '/admin/password-change-requests',
   adminEmployeeProgress: '/admin/employee-progress',
   adminTaskMonitoring: '/admin/task-monitoring',
   adminTaskCreate: '/admin/tasks/create',
   adminReportMonitoring: '/admin/report-monitoring',
+  adminInstitutionMonitoring: '/admin/institution-report-monitoring',
   adminCalendar: '/admin/calendar',
   adminAchievements: '/admin/achievements',
   // Distinct from `adminNotificationMonitoring` (delivery monitor) below, which

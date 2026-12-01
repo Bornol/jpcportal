@@ -64,7 +64,7 @@ export const AiScoreCard: React.FC<AiScoreCardProps> = ({ score, periodLabel }) 
         </div>
         <div className="flex justify-between">
           <dt>Calculation version</dt>
-          <dd className="font-mono">{score.basis ?? '—'}</dd>
+          <dd>{score.basis ?? '—'}</dd>
         </div>
       </dl>
     </section>

@@ -5,10 +5,13 @@
  * Admin can: list, create, edit, activate/deactivate, assign department
  * heads, and transfer employees between departments.
  *
- * There is deliberately no delete action — departments are deactivated, never
- * hard-deleted, so historical records keep resolving. The head picker only
- * offers employees of THIS department whose accounts already hold the
- * Department Head role; the server re-validates every rule on every call.
+ * `readOnly` renders the same directory for HR / Department Heads / Employees
+ * using the permission-scoped `/departments` endpoints and hides every write
+ * action. There is deliberately no delete action — departments are
+ * deactivated, never hard-deleted, so historical records keep resolving. The
+ * head picker only offers employees of THIS department whose accounts already
+ * hold the Department Head role; the server re-validates every rule on every
+ * call.
  */
 
 import { useCallback, useEffect, useState } from 'react'
@@ -68,7 +71,10 @@ const EMPTY_FORM: FormState = { name: '', code: '', description: '', status: 'ac
 
 // ─── Component ────────────────────────────────────────────────────────────────
 
-export default function AdminPeopleDepartmentsPage({ embedded = false }: { embedded?: boolean } = {}) {
+export default function AdminPeopleDepartmentsPage({
+  embedded = false,
+  readOnly = false,
+}: { embedded?: boolean; readOnly?: boolean } = {}) {
   const [departments, setDepartments] = useState<Department[]>([])
   const [summary, setSummary] = useState<DepartmentSummary | null>(null)
   const [options, setOptions] = useState<DepartmentOptions | null>(null)
@@ -107,8 +113,8 @@ export default function AdminPeopleDepartmentsPage({ embedded = false }: { embed
       if (search) filters.search = search
       if (statusFilter) filters.status = statusFilter
       const [data, counts] = await Promise.all([
-        listDepartments(filters),
-        getDepartmentSummary().catch(() => null),
+        listDepartments(filters, readOnly),
+        getDepartmentSummary(readOnly).catch(() => null),
       ])
       setDepartments(data)
       if (counts) setSummary(counts)
@@ -117,16 +123,20 @@ export default function AdminPeopleDepartmentsPage({ embedded = false }: { embed
     } finally {
       setLoading(false)
     }
-  }, [search, statusFilter])
+  }, [search, statusFilter, readOnly])
 
   const loadOptions = useCallback(async () => {
+    // The transfer picker is an admin-only write surface. Do not call the
+    // admin options endpoint from the read-only directory.
+    if (readOnly) return
+
     try {
       const data = await getDepartmentOptions()
       setOptions(data)
     } catch {
       // non-critical; transfer picker will show empty
     }
-  }, [])
+  }, [readOnly])
 
   /**
    * Fetch the server-resolved eligible heads for the selected department.
@@ -171,6 +181,7 @@ export default function AdminPeopleDepartmentsPage({ embedded = false }: { embed
   // ─── Modal Helpers ────────────────────────────────────────────────────────
 
   const openCreate = () => {
+    if (readOnly) return
     setForm(EMPTY_FORM)
     setFormError(null)
     setFieldErrors({})
@@ -179,6 +190,7 @@ export default function AdminPeopleDepartmentsPage({ embedded = false }: { embed
   }
 
   const openEdit = (dept: Department) => {
+    if (readOnly) return
     setSelected(dept)
     setForm({
       name: dept.name,
@@ -197,7 +209,7 @@ export default function AdminPeopleDepartmentsPage({ embedded = false }: { embed
     setModal('detail')
     setDetailLoading(true)
     try {
-      const data = await getDepartment(dept.id)
+      const data = await getDepartment(dept.id, readOnly)
       setDetail(data)
     } catch {
       setDetail(null)
@@ -207,6 +219,7 @@ export default function AdminPeopleDepartmentsPage({ embedded = false }: { embed
   }
 
   const openAssignHead = (dept: Department) => {
+    if (readOnly) return
     setSelected(dept)
     setHeadEmployeeId('')
     setFormError(null)
@@ -214,6 +227,7 @@ export default function AdminPeopleDepartmentsPage({ embedded = false }: { embed
   }
 
   const openAssignEmployees = (dept: Department) => {
+    if (readOnly) return
     setSelected(dept)
     setTransferIds([])
     setFormError(null)
@@ -294,6 +308,7 @@ export default function AdminPeopleDepartmentsPage({ embedded = false }: { embed
   }
 
   const handleToggleStatus = async (dept: Department) => {
+    if (readOnly) return
     const action = dept.status === 'active' ? 'deactivate' : 'activate'
     if (!confirm(`Are you sure you want to ${action} "${dept.name}"?\n\nInactive departments are hidden from new employee assignments but keep all their members and history.`)) return
     try {
@@ -412,11 +427,15 @@ export default function AdminPeopleDepartmentsPage({ embedded = false }: { embed
 
   return (
     <AdminPage
-      title={embedded ? undefined : 'Department Management'}
-      subtitle={embedded ? undefined : 'Create, edit, and manage departments. Departments are deactivated instead of deleted so records always keep their history.'}
-      actions={
-        <Button onClick={openCreate}>+ Add Department</Button>
+      title={embedded ? undefined : readOnly ? 'Department Directory' : 'Department Management'}
+      subtitle={
+        embedded
+          ? undefined
+          : readOnly
+            ? 'Browse departments, heads, and members. Contact an administrator to make changes.'
+            : 'Create, edit, and manage departments. Departments are deactivated instead of deleted so records always keep their history.'
       }
+      actions={readOnly ? undefined : <Button onClick={openCreate}>+ Add Department</Button>}
     >
       {/* Summary cards — real counts from GET /admin/departments/summary */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
@@ -431,7 +450,7 @@ export default function AdminPeopleDepartmentsPage({ embedded = false }: { embed
           label="Without a Head"
           value={departmentsWithoutHead}
           tone={departmentsWithoutHead > 0 ? 'info' : 'neutral'}
-          hint="Assign a head below"
+          hint={readOnly ? undefined : 'Assign a head below'}
         />
       </div>
 
@@ -469,7 +488,7 @@ export default function AdminPeopleDepartmentsPage({ embedded = false }: { embed
         ) : departments.length === 0 ? (
           <EmptyState
             title="No departments found"
-            message="Add a new department using the button above, or clear your filters."
+            message={readOnly ? 'No departments match the current filters.' : 'Add a new department using the button above, or clear your filters.'}
           />
         ) : (
           <Table>
@@ -481,7 +500,7 @@ export default function AdminPeopleDepartmentsPage({ embedded = false }: { embed
                 <Th>Employees</Th>
                 <Th>Completion</Th>
                 <Th>Status</Th>
-                <Th>Actions</Th>
+                {!readOnly && <Th>Actions</Th>}
               </tr>
             </thead>
             <tbody>
@@ -544,34 +563,36 @@ export default function AdminPeopleDepartmentsPage({ embedded = false }: { embed
                   <Td>
                     <StatusBadge status={dept.status} />
                   </Td>
-                  <Td>
-                    <div className="flex flex-wrap gap-1">
-                      <Button variant="ghost" className="text-xs py-1 px-2" onClick={() => openEdit(dept)}>
-                        Edit
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        className="text-xs py-1 px-2"
-                        onClick={() => openAssignHead(dept)}
-                      >
-                        Assign Head
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        className="text-xs py-1 px-2"
-                        onClick={() => openAssignEmployees(dept)}
-                      >
-                        Assign Employees
-                      </Button>
-                      <Button
-                        variant="secondary"
-                        className="text-xs py-1 px-2"
-                        onClick={() => handleToggleStatus(dept)}
-                      >
-                        {dept.status === 'active' ? 'Deactivate' : 'Activate'}
-                      </Button>
-                    </div>
-                  </Td>
+                  {!readOnly && (
+                    <Td>
+                      <div className="flex flex-wrap gap-1">
+                        <Button variant="ghost" className="text-xs py-1 px-2" onClick={() => openEdit(dept)}>
+                          Edit
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          className="text-xs py-1 px-2"
+                          onClick={() => openAssignHead(dept)}
+                        >
+                          Assign Head
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          className="text-xs py-1 px-2"
+                          onClick={() => openAssignEmployees(dept)}
+                        >
+                          Assign Employees
+                        </Button>
+                        <Button
+                          variant="secondary"
+                          className="text-xs py-1 px-2"
+                          onClick={() => handleToggleStatus(dept)}
+                        >
+                          {dept.status === 'active' ? 'Deactivate' : 'Activate'}
+                        </Button>
+                      </div>
+                    </Td>
+                  )}
                 </tr>
               ))}
             </tbody>
@@ -855,12 +876,16 @@ export default function AdminPeopleDepartmentsPage({ embedded = false }: { embed
           onClose={closeModal}
           footer={
             <>
-              <Button variant="secondary" onClick={() => openEdit(selected)}>
-                Edit Department
-              </Button>
-              <Button onClick={() => { closeModal(); openAssignHead(selected) }}>
-                Assign Head
-              </Button>
+              {!readOnly && (
+                <>
+                  <Button variant="secondary" onClick={() => openEdit(selected)}>
+                    Edit Department
+                  </Button>
+                  <Button onClick={() => { closeModal(); openAssignHead(selected) }}>
+                    Assign Head
+                  </Button>
+                </>
+              )}
               <Button variant="secondary" onClick={closeModal}>
                 Close
               </Button>

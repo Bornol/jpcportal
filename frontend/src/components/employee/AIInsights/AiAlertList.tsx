@@ -42,7 +42,7 @@ export const AiAlertList: React.FC<AiAlertListProps> = ({ alerts }) => {
               <span className="shrink-0 text-[10px] font-extrabold uppercase opacity-80">{alert.severity}</span>
             </div>
             <p className="mt-1 text-xs font-medium">{alert.detail}</p>
-            <p className="mt-2 text-[10px] font-mono opacity-75">
+            <p className="mt-2 text-[10px] opacity-75">
               evidence: {JSON.stringify(alert.evidence)}
             </p>
           </li>
@@ -72,7 +72,7 @@ export const AiRecommendationList: React.FC<AiRecommendationListProps> = ({ reco
           <li key={rec.key} data-testid={`recommendation-${rec.key}`} className="rounded-xl border border-gray-100 bg-gray-50 p-4">
             <p className="text-xs font-bold text-gray-900">{rec.title}</p>
             <p className="mt-1 text-xs text-gray-600">{rec.detail}</p>
-            <p className="mt-2 text-[10px] font-mono text-gray-500">
+            <p className="mt-2 text-[10px] text-gray-500">
               based on: {JSON.stringify(rec.evidence)}
             </p>
           </li>

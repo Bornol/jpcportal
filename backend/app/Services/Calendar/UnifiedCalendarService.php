@@ -50,8 +50,13 @@ class UnifiedCalendarService
      */
     public function events(User $user, array $filters): array
     {
-        $from = Carbon::parse($filters['from'] ?? now()->startOfMonth())->toDateString();
-        $to = Carbon::parse($filters['to'] ?? now()->endOfMonth())->toDateString();
+        // The school's configured timezone is authoritative for "this month"
+        // and for publish-window checks, so the calendar never drifts a day at
+        // the month boundary when the server runs in UTC.
+        $timezone = $this->timezone();
+
+        $from = Carbon::parse($filters['from'] ?? now($timezone)->startOfMonth())->toDateString();
+        $to = Carbon::parse($filters['to'] ?? now($timezone)->endOfMonth())->toDateString();
 
         if (Carbon::parse($to)->lt(Carbon::parse($from))) {
             [$from, $to] = [$to, $from];
@@ -82,7 +87,7 @@ class UnifiedCalendarService
                 'from' => $from,
                 'to' => $to,
                 'count' => count($events),
-                'timezone' => config('jpc.timezone', config('app.timezone')),
+                'timezone' => $timezone,
             ],
             'filters' => $this->filterOptions($user),
         ];
@@ -411,7 +416,7 @@ class UnifiedCalendarService
                     });
             })
             ->where(function (Builder $q) {
-                $q->whereNull('published_at')->orWhere('published_at', '<=', now());
+                $q->whereNull('published_at')->orWhere('published_at', '<=', now($this->timezone()));
             });
 
         $role = $user->roleName();
@@ -707,6 +712,12 @@ class UnifiedCalendarService
             'department_head' => '/department-head/reports/'.$reportId,
             default => '/admin/reports/'.$reportId,
         };
+    }
+
+    /** Authoritative school timezone for date boundaries and publish windows. */
+    private function timezone(): string
+    {
+        return (string) config('jpc.timezone', config('app.timezone', 'UTC'));
     }
 
     private function iso(mixed $value): ?string

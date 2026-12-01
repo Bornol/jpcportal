@@ -35,6 +35,7 @@ function renderSidebar(role: string, path = '/', extraPermissions: string[] = []
     'employees.view',
     'tasks.view',
     'targets.view',
+    'planning.view',
     'calendar.view',
     ...extraPermissions,
   ])
@@ -201,11 +202,12 @@ describe('Sidebar', () => {
 
     await click.click(toggle)
     expect(toggle).toHaveAttribute('aria-expanded', 'true')
-    expect(within(nav()).getByRole('link', { name: 'KPI Targets' })).toBeInTheDocument()
+    expect(within(nav()).getByRole('link', { name: 'Planning & KPI Targets' })).toBeInTheDocument()
+    expect(within(nav()).getByRole('link', { name: 'Tasks' })).toBeInTheDocument()
 
     await click.click(toggle)
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
-    expect(within(nav()).queryByRole('link', { name: 'KPI Targets' })).not.toBeInTheDocument()
+    expect(within(nav()).queryByRole('link', { name: 'Planning & KPI Targets' })).not.toBeInTheDocument()
   })
 
   it('consolidates Employees, User Management and Audit Trail under People Management', async () => {

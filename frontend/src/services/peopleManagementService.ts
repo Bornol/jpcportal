@@ -161,20 +161,31 @@ export interface OptionItem {
 // `apiRequest` already prepends `/api/v1`, so paths here must not repeat it.
 const BASE = '/admin/departments'
 
-export async function listDepartments(filters?: Record<string, string>): Promise<Department[]> {
+// The read-only directory uses the permission-scoped `/departments` endpoints
+// shared by HR, Department Heads and Employees. Writes stay under /admin.
+const DIRECTORY_BASE = '/departments'
+
+function departmentBase(readOnly: boolean): string {
+  return readOnly ? DIRECTORY_BASE : BASE
+}
+
+export async function listDepartments(
+  filters?: Record<string, string>,
+  readOnly = false,
+): Promise<Department[]> {
   const params = filters ? '?' + new URLSearchParams(filters).toString() : ''
-  const res = await apiRequest(`${BASE}${params}`)
+  const res = await apiRequest(`${departmentBase(readOnly)}${params}`)
   return res.data as Department[]
 }
 
-export async function getDepartment(id: number): Promise<DepartmentDetail> {
-  const res = await apiRequest(`${BASE}/${id}`)
+export async function getDepartment(id: number, readOnly = false): Promise<DepartmentDetail> {
+  const res = await apiRequest(`${departmentBase(readOnly)}/${id}`)
   return res.data as DepartmentDetail
 }
 
 /** Summary-card counts, always from live queries (never the visible list). */
-export async function getDepartmentSummary(): Promise<DepartmentSummary> {
-  const res = await apiRequest(`${BASE}/summary`)
+export async function getDepartmentSummary(readOnly = false): Promise<DepartmentSummary> {
+  const res = await apiRequest(`${departmentBase(readOnly)}/summary`)
   return res.data as DepartmentSummary
 }
 

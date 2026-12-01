@@ -16,10 +16,8 @@ import type {
   DepartmentTargetInput,
   DepartmentTargetOptions,
 } from '../../services/departmentHeadService'
-import type { KpiTargetItem } from '../../services/adminDashboardService'
 import {
   Button,
-  EmptyState,
   ErrorPanel,
   LoadingPanel,
   Modal,
@@ -27,14 +25,14 @@ import {
   Panel,
   Select,
   StatCard,
-  StatusBadge,
-  Table,
-  Td,
-  Th,
   num,
-  pct,
-  shortDate,
 } from '../../components/admin/AdminUi'
+import {
+  KpiTargetDetails,
+  KpiTargetTable,
+  normaliseAdminKpiTarget,
+} from '../../components/targets/KpiTargetRegister'
+import type { UnifiedKpiTarget } from '../../components/targets/KpiTargetRegister'
 import { ApiError } from '../../services/api'
 
 const emptyForm = {
@@ -104,7 +102,7 @@ export default function DepartmentTargetsPage() {
   const [registerSearchInput, setRegisterSearchInput] = useState('')
   const [registerSearch, setRegisterSearch] = useState('')
   const [registerPage, setRegisterPage] = useState(1)
-  const [viewTarget, setViewTarget] = useState<KpiTargetItem | null>(null)
+  const [viewTarget, setViewTarget] = useState<UnifiedKpiTarget | null>(null)
 
   const loadRegister = useCallback(async () => {
     setRegisterLoading(true)
@@ -770,41 +768,8 @@ export default function DepartmentTargetsPage() {
           </div>
         }
       >
-        {viewTarget ? (
-          <dl className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">
-            <Detail label="Employee" value={viewTarget.employee_name} />
-            <Detail label="Employee number" value={viewTarget.employee_number} />
-            <Detail label="Department" value={viewTarget.department_name} />
-            <Detail label="Derived status" value={viewTarget.derived_status} />
-            <Detail label="KPI" value={viewTarget.kpi} className="sm:col-span-2" />
-            <Detail label="Description" value={viewTarget.description ?? '—'} className="sm:col-span-2" />
-            <Detail
-              label="Target"
-              value={`${num(viewTarget.target)}${viewTarget.target_unit ? ` ${viewTarget.target_unit}` : ''}`}
-            />
-            <Detail
-              label="Actual"
-              value={viewTarget.actual === null ? '— (no linked task data)' : num(viewTarget.actual)}
-            />
-            <Detail
-              label="Achievement"
-              value={`${pct(viewTarget.achievement_pct)} (${viewTarget.tasks_completed}/${viewTarget.tasks_total} tasks)`.trim()}
-            />
-            <Detail label="Tasks" value={`${viewTarget.tasks_completed} completed of ${viewTarget.tasks_total}`} />
-            <Detail label="Period start" value={shortDate(viewTarget.start_date)} />
-            <Detail label="Period end" value={shortDate(viewTarget.end_date)} />
-          </dl>
-        ) : null}
+        {viewTarget ? <KpiTargetDetails target={viewTarget} /> : null}
       </Modal>
-    </div>
-  )
-}
-
-function Detail({ label, value, className = '' }: { label: string; value: string; className?: string }) {
-  return (
-    <div className={className}>
-      <dt className="text-[11px] font-bold uppercase tracking-wider text-gray-400">{label}</dt>
-      <dd className="mt-0.5 text-sm text-gray-800">{value}</dd>
     </div>
   )
 }
@@ -832,7 +797,7 @@ function DepartmentKpiRegister({
   onSearch: () => void
   onPageChange: (page: number) => void
   onRetry: () => void
-  onView: (target: KpiTargetItem) => void
+  onView: (target: UnifiedKpiTarget) => void
 }) {
   if (loading && data === null) {
     return <LoadingPanel label="Loading department KPI targets" />
@@ -913,83 +878,14 @@ function DepartmentKpiRegister({
           </label>
         </div>
 
-        {data.items.length === 0 ? (
-          <EmptyState
-            title="No KPI targets in this view"
-            message="Admin-created KPI targets assigned to employees of your department will appear here."
-          />
-        ) : (
-          <>
-            <Table>
-              <thead>
-                <tr>
-                  <Th>Employee</Th>
-                  <Th>Department</Th>
-                  <Th>KPI</Th>
-                  <Th className="text-right">Target</Th>
-                  <Th className="text-right">Actual</Th>
-                  <Th className="text-right">Achievement</Th>
-                  <Th className="text-right">Tasks</Th>
-                  <Th>Derived status</Th>
-                  <Th>Period end</Th>
-                  <Th className="text-right">Actions</Th>
-                </tr>
-              </thead>
-              <tbody>
-                {data.items.map((target) => (
-                  <tr key={target.id} className="border-b border-slate-100 last:border-0">
-                    <Td>
-                      <p className="font-semibold text-slate-800">{target.employee_name}</p>
-                      <p className="text-[11px] text-slate-400">{target.employee_number}</p>
-                    </Td>
-                    <Td className="text-slate-500">{target.department_name}</Td>
-                    <Td>
-                      <p className="font-medium text-slate-800">{target.kpi}</p>
-                      {target.description ? (
-                        <p className="max-w-xs text-[11px] text-slate-400">{target.description}</p>
-                      ) : null}
-                    </Td>
-                    <Td className="text-right tabular-nums">
-                      {num(target.target)}
-                      {target.target_unit ? <span className="text-[11px] text-slate-400"> {target.target_unit}</span> : null}
-                    </Td>
-                    <Td className="text-right tabular-nums">
-                      {target.actual === null ? (
-                        <span className="text-slate-400" title="No linked task data">
-                          &mdash;
-                        </span>
-                      ) : (
-                        num(target.actual)
-                      )}
-                    </Td>
-                    <Td className="text-right font-bold tabular-nums">
-                      {pct(target.achievement_pct)}
-                      {target.tasks_total > 0 ? (
-                        <p className="text-[10px] font-normal text-slate-400">
-                          {target.tasks_completed}/{target.tasks_total} tasks
-                        </p>
-                      ) : null}
-                    </Td>
-                    <Td className="text-right tabular-nums">{num(target.tasks_total)}</Td>
-                    <Td>
-                      <StatusBadge status={target.derived_status} />
-                      {target.derived_status !== target.stored_status ? (
-                        <p className="mt-1 text-[10px] text-slate-400">stored: {target.stored_status}</p>
-                      ) : null}
-                    </Td>
-                    <Td className="text-xs text-slate-500">{shortDate(target.end_date)}</Td>
-                    <Td className="text-right">
-                      <Button variant="ghost" onClick={() => onView(target)}>
-                        View
-                      </Button>
-                    </Td>
-                  </tr>
-                ))}
-              </tbody>
-            </Table>
-            <Pagination meta={data.meta} onPageChange={onPageChange} />
-          </>
-        )}
+        <KpiTargetTable
+          targets={data.items.map(normaliseAdminKpiTarget)}
+          role="department_head"
+          onView={onView}
+          emptyTitle="No KPI targets in this view"
+          emptyMessage="Admin-created KPI targets assigned to employees of your department will appear here."
+        />
+        {data.items.length > 0 ? <Pagination meta={data.meta} onPageChange={onPageChange} /> : null}
       </Panel>
     </div>
   )

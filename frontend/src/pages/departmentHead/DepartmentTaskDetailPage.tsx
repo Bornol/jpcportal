@@ -58,7 +58,7 @@ export default function DepartmentTaskDetailPage() {
       <div className="bg-white border border-gray-200 rounded-2xl p-6 shadow-sm space-y-4">
         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
           <div className="flex items-center gap-2.5">
-            <span className="font-mono text-xs text-gray-500 font-bold bg-gray-100 px-2.5 py-1 rounded-lg">{task.task_code}</span>
+            <span className="text-xs text-gray-500 font-bold bg-gray-100 px-2.5 py-1 rounded-lg">{task.task_code}</span>
             <span className={`text-xs px-2.5 py-1 rounded-lg font-bold ${task.priority === 'urgent' ? 'bg-red-100 text-red-700' : 'bg-blue-100 text-blue-700'}`}>
               {task.priority.toUpperCase()} PRIORITY
             </span>
@@ -101,7 +101,7 @@ export default function DepartmentTaskDetailPage() {
             <div key={a.id} className="py-4 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
               <div>
                 <h4 className="font-bold text-gray-900 text-sm">{a.employee_name}</h4>
-                <p className="text-xs text-gray-400 font-mono">{a.employee_number} · {a.position}</p>
+                <p className="text-xs text-gray-400">{a.employee_number} · {a.position}</p>
                 {a.notes && <p className="text-xs text-gray-600 mt-1 italic">"{a.notes}"</p>}
               </div>
               <div className="flex items-center gap-4 w-full sm:w-auto justify-between sm:justify-end">

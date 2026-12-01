@@ -6,6 +6,7 @@ import type { EmployeeReport, ReviewHistoryItem } from '../../services/employeeP
 import type { ReportTimelineEvent } from '../../types/reportWorkflow'
 import { PATHS, employeeReportEditPath } from '../../routes/paths'
 import { AiReportSummaryDisclaimer } from '../../components/ai/AiReportSummaryDisclaimer'
+import ProtectedFileActions from '../../components/reports/ProtectedFileActions'
 
 const statusLabel = (status: string) => ({
   draft: 'Draft',
@@ -229,14 +230,15 @@ export default function EmployeeReportDetailPage() {
           {report.files && report.files.length > 0 && (
             <div className="mt-5">
               <h4 className="mb-2 text-sm font-semibold text-gray-900">Attachments</h4>
-              <ul className="space-y-2 text-sm">
-                {report.files.map((file) => (
-                  <li key={file.id} className="flex items-center justify-between rounded-lg border border-gray-200 px-3 py-2">
-                    <span className="text-gray-700">{file.file_name}</span>
-                    {file.download_url && <a className="text-blue-600 hover:underline print:hidden" href={file.download_url} target="_blank" rel="noreferrer">Download</a>}
-                  </li>
-                ))}
-              </ul>
+              <ProtectedFileActions
+                layout="list"
+                files={report.files.map((file) => ({
+                  id: file.id,
+                  name: file.file_name,
+                  url: file.view_url ?? `/reports/${report.id}/files/${file.id}`,
+                  download_url: file.download_url ?? `/reports/${report.id}/files/${file.id}?download=1`,
+                }))}
+              />
             </div>
           )}
         </SectionCard>

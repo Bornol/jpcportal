@@ -30,6 +30,7 @@ import type {
   EmployeeTargetsPayload,
 } from '../../services/employeePortalService'
 import { Modal } from '../../components/admin/AdminUi'
+import { normaliseEmployeeTarget } from '../../components/targets/KpiTargetRegister'
 
 type TabKey = 'breakdowns' | 'milestones' | 'adjustments' | 'removal' | 'notes'
 
@@ -341,6 +342,12 @@ function TargetCard({
   active: boolean
   onSelect: () => void
 }) {
+  // All portals read the same employee_targets row through the shared view
+  // model. Employees only ever receive this read-only card plus their own
+  // breakdown/milestone/note workflows; the official target is never editable.
+  const view = normaliseEmployeeTarget(target)
+  const derivedStatus = view.status as EmployeeTargetDerivedStatus
+
   return (
     <button
       type="button"
@@ -351,51 +358,51 @@ function TargetCard({
     >
       <div className="flex items-start justify-between gap-3 mb-2">
         <div className="min-w-0">
-          <h3 className="font-semibold text-gray-900 truncate">{target.title ?? 'Untitled target'}</h3>
-          {target.description ? <p className="text-sm text-gray-500 line-clamp-2">{target.description}</p> : null}
+          <h3 className="font-semibold text-gray-900 truncate">{view.title}</h3>
+          {view.description ? <p className="text-sm text-gray-500 line-clamp-2">{view.description}</p> : null}
         </div>
         <span
-          className={`shrink-0 px-2 py-0.5 rounded-full text-xs font-semibold ${DERIVED_STATUS_TONE[target.derived_status]}`}
+          className={`shrink-0 px-2 py-0.5 rounded-full text-xs font-semibold ${DERIVED_STATUS_TONE[derivedStatus]}`}
         >
-          {DERIVED_STATUS_LABEL[target.derived_status]}
+          {DERIVED_STATUS_LABEL[derivedStatus]}
         </span>
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 text-xs text-gray-500 mb-3">
         <p>
           <span className="font-medium text-gray-600">Department:</span>{' '}
-          {target.assigned_department ?? '—'}
+          {view.departmentName ?? '—'}
         </p>
         <p>
           <span className="font-medium text-gray-600">Assigned to:</span>{' '}
-          {target.assigned_employee ?? '—'}
-          {target.employee_number ? ` (${target.employee_number})` : ''}
+          {view.employeeName ?? '—'}
+          {view.employeeNumber ? ` (${view.employeeNumber})` : ''}
         </p>
         <p>
           <span className="font-medium text-gray-600">Period:</span>{' '}
-          {target.target_period ?? `${formatDate(target.start_date)} → ${formatDate(target.end_date)}`}
+          {view.period ?? `${formatDate(view.startDate)} → ${formatDate(view.endDate)}`}
         </p>
         <p>
-          <span className="font-medium text-gray-600">Deadline:</span> {formatDate(target.end_date)}
+          <span className="font-medium text-gray-600">Deadline:</span> {formatDate(view.endDate)}
         </p>
       </div>
 
       <div className="flex items-center justify-between text-sm text-gray-500 mb-2">
         <span>
-          Target: {target.target_value === null ? '—' : target.target_value}
-          {target.target_unit ? ` ${target.target_unit}` : ''}
+          Target: {view.targetValue === null ? '—' : view.targetValue}
+          {view.targetUnit ? ` ${view.targetUnit}` : ''}
           {target.breakdowns_count > 0
             ? ` · ${target.breakdowns_completed}/${target.breakdowns_count} sub-targets`
             : ''}
         </span>
         <span className="font-semibold text-gray-800">
-          {target.progress === null ? 'No data' : `${target.progress}%`}
+          {view.progressPct === null ? 'No data' : `${view.progressPct}%`}
         </span>
       </div>
       <div className="flex items-center justify-between text-xs text-gray-400 mb-2">
         <span>
-          Verified progress: <b>{target.actual_value}</b>
-          {target.target_unit && target.target_unit !== 'percent' ? ` ${target.target_unit}` : ' deliverable(s)'}
+          Verified progress: <b>{view.actualValue ?? '—'}</b>
+          {view.targetUnit && view.targetUnit !== 'percent' ? ` ${view.targetUnit}` : ' deliverable(s)'}
         </span>
         <span>
           Remaining: <b>{target.remaining_target === null || target.remaining_target === undefined ? '—' : target.remaining_target}</b>
@@ -404,7 +411,7 @@ function TargetCard({
       <div className="w-full bg-gray-100 rounded-full h-2.5">
         <div
           className="bg-blue-600 h-2.5 rounded-full transition-all"
-          style={{ width: `${Math.min(100, target.progress ?? 0)}%` }}
+          style={{ width: `${Math.min(100, view.progressPct ?? 0)}%` }}
         />
       </div>
     </button>

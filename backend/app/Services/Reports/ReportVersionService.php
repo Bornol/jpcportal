@@ -72,6 +72,29 @@ class ReportVersionService
     }
 
     /**
+     * Resolve (or create) the snapshot for the report's current version number.
+     *
+     * Attachments must never be written before this method returns: report_files
+     * has a required report_version_id, and createSnapshot() deliberately reuses
+     * an existing snapshot for the same report/version pair instead of creating
+     * a duplicate.
+     */
+    public function ensureForReport(
+        Report $report,
+        User $user,
+        ?string $notes = null,
+        ?string $changeSummary = null,
+    ): ReportVersion {
+        return $this->createSnapshot(
+            $report,
+            $user,
+            notes: $notes,
+            changeSummary: $changeSummary,
+            versionNumber: (int) ($report->version ?? 1),
+        );
+    }
+
+    /**
      * Get all versions for a report.
      */
     public function getVersions(Report $report): Collection

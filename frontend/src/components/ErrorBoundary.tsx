@@ -31,7 +31,7 @@ export default class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBo
     if (this.state.hasError) {
       return (
         <main style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '2rem', background: '#fff' }}>
-          <div style={{ maxWidth: '560px', width: '100%', fontFamily: 'Segoe UI, sans-serif' }}>
+          <div style={{ maxWidth: '560px', width: '100%' }}>
             <h1 style={{ fontSize: '1.5rem', margin: '0 0 0.5rem', color: '#b91c1c' }}>May nangyaring mali sa page</h1>
             <p style={{ color: '#374151', margin: '0 0 1rem' }}>
               Ang isang component ay nag-crash habang nag-render. Nasa ibaba ang teknikal na detalye para sa debugging — hindi ka nito pinipigilan sa ibang bahagi ng portal.

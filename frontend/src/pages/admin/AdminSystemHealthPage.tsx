@@ -113,7 +113,7 @@ export default function SystemHealthPage() {
           ) : (
             <ul className="space-y-2">
               {dashboard.recent_critical_errors.map((entry, index) => (
-                <li key={index} className="text-xs font-mono bg-red-50 border border-red-100 text-red-800 p-3 rounded-xl break-all">
+                <li key={index} className="text-xs bg-red-50 border border-red-100 text-red-800 p-3 rounded-xl break-all">
                   {entry}
                 </li>
               ))}
@@ -165,7 +165,7 @@ export default function SystemHealthPage() {
         </div>
         <p className="text-xs text-gray-400 mt-3">
           Deep-dive AI & OCR job monitoring is available in the{' '}
-          <Link to="/admin/ai" className="text-blue-600 hover:underline font-semibold">AI & OCR Monitor</Link>.
+          <Link to="/admin/ai" className="text-blue-600 hover:underline font-semibold">AI & NLP Monitor</Link>.
         </p>
       </section>
     </div>

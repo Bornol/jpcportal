@@ -51,7 +51,7 @@ export function ExtractedTextViewer({ text, confidence }: Props) {
         </div>
       </div>
 
-      <div className="bg-gray-50/70 p-5 rounded-2xl border border-gray-100 max-h-[500px] overflow-y-auto font-mono text-xs text-gray-800 leading-relaxed whitespace-pre-wrap select-text">
+      <div className="bg-gray-50/70 p-5 rounded-2xl border border-gray-100 max-h-[500px] overflow-y-auto text-xs text-gray-800 leading-relaxed whitespace-pre-wrap select-text">
         {text ? highlightedText() : <span className="text-gray-400 italic">No text extracted.</span>}
       </div>
     </div>

@@ -187,15 +187,27 @@ const ADMIN_SECTIONS: SidebarSection[] = [
       {
         label: 'Tasks & Planning',
         icon: 'check',
-        keys: ['planning', 'tasks', 'admin-kpi-targets'],
+        keys: ['admin-planning', 'tasks'],
+      },
+      {
+        // Parent menu only: each monitoring module owns an independent page.
+        label: 'Monitoring Center',
+        icon: 'chart',
+        keys: [],
+        children: [
+          { label: 'Report Monitoring', icon: 'doc', keys: ['admin-report-monitoring'] },
+          { label: 'Task Monitoring', icon: 'check', keys: ['admin-task-monitoring'] },
+          {
+            label: 'Institution Report Monitoring',
+            icon: 'chart',
+            keys: ['admin-institution-monitoring'],
+          },
+        ],
       },
       {
         label: 'Reports & Monitoring',
         icon: 'doc',
         keys: [
-          'admin-task-monitoring',
-          'admin-report-monitoring',
-          'admin-reports-center',
           // Every report now lives inside the unified Reports & Analytics
           // page; only its hub entry stays in the sidebar even though the
           // dedicated routes remain available.

@@ -68,6 +68,15 @@ export const CALENDAR_CATEGORY_STYLES: Record<string, CalendarCategoryStyle> = {
     dot: 'bg-red-500',
     hex: '#ef4444',
   },
+  task: {
+    key: 'task',
+    label: 'Employee Task',
+    group: 'tasks',
+    chip: 'bg-green-100 text-green-800 border border-green-200',
+    container: 'bg-green-50 border-green-200 text-green-700',
+    dot: 'bg-green-500',
+    hex: '#22c55e',
+  },
   task_start: {
     key: 'task_start',
     label: 'Task Start',

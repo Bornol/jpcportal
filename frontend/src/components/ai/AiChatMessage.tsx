@@ -34,7 +34,7 @@ export function AiChatMessage({ message }: AiChatMessageProps) {
           </div>
         )}
         {isUser ? (
-          <div className="whitespace-pre-wrap break-words font-sans">{message.content}</div>
+          <div className="whitespace-pre-wrap break-words">{message.content}</div>
         ) : (
           <AiMarkdown content={message.content} />
         )}

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
   createDepartment,
+  getDepartment,
   getDepartmentSummary,
   getRolesAccess,
   listDepartments,
@@ -115,5 +116,20 @@ describe('peopleManagementService — departments contract', () => {
       code: null,
       status: 'active',
     })
+  })
+
+  it('uses the shared directory endpoints for non-admin read-only views', async () => {
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => json({ success: true, data: {} }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await listDepartments({ search: 'arts' }, true)
+    await getDepartmentSummary(true)
+    await getDepartment(7, true)
+
+    expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual([
+      '/api/v1/departments?search=arts',
+      '/api/v1/departments/summary',
+      '/api/v1/departments/7',
+    ])
   })
 })

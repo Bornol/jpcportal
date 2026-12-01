@@ -93,7 +93,7 @@ export const DataQualityIssueDetail: React.FC<Props> = ({
           <span className="text-xs font-bold text-red-700 dark:text-red-400 uppercase tracking-wider">
             Detected / Actual Value
           </span>
-          <pre className="mt-2 text-xs text-red-900 dark:text-red-200 font-mono whitespace-pre-wrap overflow-x-auto">
+          <pre className="mt-2 text-xs text-red-900 dark:text-red-200 whitespace-pre-wrap overflow-x-auto">
             {formatJsonValue(issue.detected_value)}
           </pre>
         </div>
@@ -102,7 +102,7 @@ export const DataQualityIssueDetail: React.FC<Props> = ({
           <span className="text-xs font-bold text-emerald-700 dark:text-emerald-400 uppercase tracking-wider">
             Expected Constraint / Baseline
           </span>
-          <pre className="mt-2 text-xs text-emerald-900 dark:text-emerald-200 font-mono whitespace-pre-wrap overflow-x-auto">
+          <pre className="mt-2 text-xs text-emerald-900 dark:text-emerald-200 whitespace-pre-wrap overflow-x-auto">
             {formatJsonValue(issue.expected_value)}
           </pre>
         </div>

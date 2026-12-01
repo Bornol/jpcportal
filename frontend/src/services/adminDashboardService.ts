@@ -425,8 +425,16 @@ export interface MonitoredTask {
   days_overdue: number
 }
 
+export interface TaskMonitoringSummary {
+  total: number
+  completed: number
+  in_progress: number
+  not_started: number
+  overdue: number
+}
+
 export interface TaskMonitoringData extends PagedData<MonitoredTask> {
-  summary: Record<string, number>
+  summary: TaskMonitoringSummary
 }
 
 export interface MonitoredReport {
@@ -445,18 +453,47 @@ export interface MonitoredReport {
   status_label: string
   is_late: boolean
   ai_status: string
-  /** Comes from the seeded jpc.sample provider - not a live AI result. */
+  /** 0..100 percentage, populated only by a completed genuine provider run. */
   ai_validation_score: number | null
   ai_result: string | null
+  ai_validation_available: boolean
+  ai_validation_provenance: 'ai_generated' | 'sample_excluded' | 'unavailable'
+  ai_validation_message: string | null
+  ai_validation_provider: string | null
+  ai_validation_model: string | null
+  ai_validation_generated_at: string | null
+  ai_validation_history_count: number
   approvals_count: number
   approval_status: string
 }
 
+export interface ReportMonitoringSummary {
+  total: number
+  approved: number
+  pending: number
+  returned: number
+  /** Backward-compatible alias used by the legacy report monitoring card. */
+  revision_required?: number
+  submitted: number
+  under_review: number
+  late: number
+}
+
 export interface ReportMonitoringData extends PagedData<MonitoredReport> {
-  summary: Record<string, number>
+  summary: ReportMonitoringSummary
+}
+
+export interface MonitoringAcademicYear {
+  id: number
+  name: string
+  start_date: string | null
+  end_date: string | null
+  status: string
 }
 
 export interface MonitoringOptions {
+  institution: { name: string; system_name: string }
+  academic_years: MonitoringAcademicYear[]
   departments: DepartmentOption[]
   employees: EmployeeOption[]
   task_statuses: OptionItem[]
@@ -471,6 +508,74 @@ export const getAdminReportMonitoring = (params: Record<string, unknown> = {}) =
 
 export const getAdminMonitoringOptions = () =>
   apiRequest<MonitoringOptions>(`${BASE}/monitoring-options`)
+
+export interface AiValidationRequirement {
+  id: number
+  category: string
+  severity: string
+  finding: string
+  evidence: string
+  recommendation: string
+}
+
+/** Current validation payload plus its persisted execution history. */
+export interface ReportAiValidationData {
+  report_id: number
+  current: {
+    is_available: boolean
+    provenance: 'ai_generated' | 'sample_excluded' | 'unavailable'
+    unavailable_message: string | null
+    message: string | null
+    overall_score: number | null
+    confidence_score: number | null
+    requirement_match: string | null
+    result: string | null
+    explanation: string | null
+    missing_requirements: string[]
+    observations: string[]
+    recommendations: string[]
+    requirements: AiValidationRequirement[]
+    provider: string | null
+    model: string | null
+    generated_at: string | null
+    advisory_label: string
+    disclaimer: string
+  }
+  history: Array<{
+    id: number
+    ai_analysis_id: number
+    provider: string | null
+    model: string | null
+    analysis_version: string | null
+    analysis_status: string | null
+    generated_at: string | null
+    is_sample_data: boolean
+    provenance: 'ai_generated' | 'sample_excluded'
+    overall_score: number | null
+    result: string | null
+    missing_requirements: string[]
+    observations: string[]
+    recommendations: string[]
+    requirements: AiValidationRequirement[]
+  }>
+}
+
+export const validateAdminReportAi = (reportId: number | string, force = false) =>
+  apiRequest<{
+    report_id: number
+    status: string
+    provider: string
+    model: string
+    executed: boolean
+    validation: ReportAiValidationData['current']
+    history: ReportAiValidationData['history']
+  }>(`${BASE}/report-monitoring/${reportId}/validate`, {
+    method: 'POST',
+    body: { force },
+  })
+
+export const getAdminReportAiValidation = (reportId: number | string) =>
+  apiRequest<ReportAiValidationData>(`${BASE}/report-monitoring/${reportId}/validation-history`)
 
 /* ------------------------------------------------------------------ */
 /* Section 11 - Institutional calendar                                  */

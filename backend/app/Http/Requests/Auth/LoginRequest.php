@@ -41,9 +41,9 @@ class LoginRequest extends FormRequest
         return [
             'role.required' => 'Please select your role.',
             'role.in' => 'Please select a valid role.',
-            'email.required' => 'The email field is required.',
-            'email.email' => 'The email must be a valid email address.',
-            'password.required' => 'The password field is required.',
+            'email.required' => 'Email address is required.',
+            'email.email' => 'Please enter a valid email address.',
+            'password.required' => 'Password is required.',
         ];
     }
 }

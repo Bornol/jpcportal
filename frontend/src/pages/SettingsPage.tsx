@@ -78,7 +78,7 @@ export default function SettingsPage() {
                       </Td>
                       <Td>
                         <p className="font-medium text-slate-800">{label}</p>
-                        <p className="text-[10px] text-slate-400 font-mono">{name}</p>
+                        <p className="text-[10px] text-slate-400">{name}</p>
                       </Td>
                       {roleKeys.map((roleKey) => {
                         const granted = data.roles[roleKey].permissions.includes(name)

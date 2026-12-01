@@ -131,6 +131,8 @@ final class JsonSchemaValidator
             'result' => $result,
             'confidence' => $confidence,
             'explanation' => $this->nullableString($data, 'explanation') ?? '',
+            'missing_requirements' => $this->stringList($data, 'missing_requirements'),
+            'observations' => $this->stringList($data, 'observations'),
             'recommendations' => $this->stringList($data, 'recommendations'),
             'issues' => $this->issues($data['issues'] ?? []),
         ];

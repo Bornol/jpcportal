@@ -40,4 +40,9 @@ class AiInsightFactory extends Factory
     {
         return $this->state(fn (): array => ['type' => AiInsightType::ANOMALY_INSIGHT]);
     }
+
+    public function executive(): static
+    {
+        return $this->state(fn (): array => ['type' => AiInsightType::EXECUTIVE_INSIGHT]);
+    }
 }

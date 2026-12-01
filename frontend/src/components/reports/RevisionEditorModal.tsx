@@ -124,7 +124,7 @@ export const RevisionEditorModal: React.FC<RevisionEditorModalProps> = ({
               rows={6}
               required
               placeholder="Full revised report body..."
-              className="w-full text-sm font-mono rounded-lg border-gray-300 shadow-sm focus:border-amber-500 focus:ring-amber-500"
+              className="w-full text-sm rounded-lg border-gray-300 shadow-sm focus:border-amber-500 focus:ring-amber-500"
             />
           </div>
 

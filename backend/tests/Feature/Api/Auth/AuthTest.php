@@ -15,6 +15,10 @@ class AuthTest extends TestCase
 
     private const DEV_PASSWORD = 'P@ssw0rd2026';
 
+    private const LOGIN_FAILED_MESSAGE = 'Login failed. Please correct the highlighted fields.';
+
+    private const INACTIVE_ACCOUNT_MESSAGE = 'This account is inactive or disabled. Please contact your administrator for assistance.';
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -82,7 +86,10 @@ class AuthTest extends TestCase
         ])
             ->assertStatus(401)
             ->assertJsonPath('success', false)
-            ->assertJsonPath('message', 'The selected role does not match this account.');
+            ->assertJsonPath('message', self::LOGIN_FAILED_MESSAGE)
+            ->assertJsonPath('errors.role.0', 'Your account does not have this role.')
+            ->assertJsonMissingPath('errors.email')
+            ->assertJsonMissingPath('errors.password');
     }
 
     public function test_login_rejects_dean_as_a_login_role(): void
@@ -120,7 +127,10 @@ class AuthTest extends TestCase
         ])
             ->assertStatus(401)
             ->assertJsonPath('success', false)
-            ->assertJsonPath('message', 'These credentials do not match our records.');
+            ->assertJsonPath('message', self::LOGIN_FAILED_MESSAGE)
+            ->assertJsonPath('errors.password.0', 'Incorrect password. Please try again.')
+            ->assertJsonMissingPath('errors.role')
+            ->assertJsonMissingPath('errors.email');
 
         $this->assertDatabaseHas('login_activities', [
             'email' => 'admin@jpc.local',
@@ -128,7 +138,7 @@ class AuthTest extends TestCase
         ]);
     }
 
-    public function test_login_rejects_unknown_email_with_same_generic_message(): void
+    public function test_login_rejects_unknown_email_with_a_field_error(): void
     {
         $this->postJson('/api/v1/auth/login', [
             'role' => 'admin',
@@ -136,10 +146,13 @@ class AuthTest extends TestCase
             'password' => self::DEV_PASSWORD,
         ])
             ->assertStatus(401)
-            ->assertJsonPath('message', 'These credentials do not match our records.');
+            ->assertJsonPath('message', self::LOGIN_FAILED_MESSAGE)
+            ->assertJsonPath('errors.email.0', 'Email address not found.')
+            ->assertJsonMissingPath('errors.password')
+            ->assertJsonMissingPath('errors.role');
     }
 
-    public function test_login_rejects_inactive_account(): void
+    public function test_login_rejects_inactive_account_with_a_separate_message(): void
     {
         User::factory()->create([
             'email' => 'inactive@jpc.local',
@@ -153,11 +166,12 @@ class AuthTest extends TestCase
             'email' => 'inactive@jpc.local',
             'password' => 'secret1234',
         ])
-            ->assertStatus(401)
-            ->assertJsonPath('message', 'These credentials do not match our records.');
+            ->assertStatus(403)
+            ->assertJsonPath('success', false)
+            ->assertJsonPath('message', self::INACTIVE_ACCOUNT_MESSAGE);
     }
 
-    public function test_login_rejects_suspended_account(): void
+    public function test_login_rejects_suspended_account_with_the_same_blocked_account_message(): void
     {
         User::factory()->create([
             'email' => 'suspended@jpc.local',
@@ -171,8 +185,49 @@ class AuthTest extends TestCase
             'email' => 'suspended@jpc.local',
             'password' => 'secret1234',
         ])
+            ->assertStatus(403)
+            ->assertJsonPath('success', false)
+            ->assertJsonPath('message', self::INACTIVE_ACCOUNT_MESSAGE);
+    }
+
+    public function test_wrong_password_on_an_inactive_account_marks_only_password(): void
+    {
+        User::factory()->create([
+            'email' => 'inactive@jpc.local',
+            'password' => 'secret1234',
+            'status' => 'inactive',
+            'role_id' => Role::query()->where('name', 'employee')->value('id'),
+        ]);
+
+        $this->postJson('/api/v1/auth/login', [
+            'role' => 'employee',
+            'email' => 'inactive@jpc.local',
+            'password' => 'wrong-password',
+        ])
             ->assertStatus(401)
-            ->assertJsonPath('message', 'These credentials do not match our records.');
+            ->assertJsonPath('errors.password.0', 'Incorrect password. Please try again.')
+            ->assertJsonMissingPath('errors.email')
+            ->assertJsonMissingPath('errors.role');
+    }
+
+    public function test_wrong_role_on_an_inactive_account_marks_only_role(): void
+    {
+        User::factory()->create([
+            'email' => 'inactive@jpc.local',
+            'password' => 'secret1234',
+            'status' => 'inactive',
+            'role_id' => Role::query()->where('name', 'employee')->value('id'),
+        ]);
+
+        $this->postJson('/api/v1/auth/login', [
+            'role' => 'admin',
+            'email' => 'inactive@jpc.local',
+            'password' => 'secret1234',
+        ])
+            ->assertStatus(401)
+            ->assertJsonPath('errors.role.0', 'Your account does not have this role.')
+            ->assertJsonMissingPath('errors.email')
+            ->assertJsonMissingPath('errors.password');
     }
 
     public function test_login_validates_required_fields(): void
@@ -181,7 +236,25 @@ class AuthTest extends TestCase
             ->assertStatus(422)
             ->assertJsonPath('success', false)
             ->assertJsonPath('message', 'Validation failed')
+            ->assertJsonPath('errors.role.0', 'Please select your role.')
+            ->assertJsonPath('errors.email.0', 'Email address is required.')
+            ->assertJsonPath('errors.password.0', 'Password is required.')
             ->assertJsonStructure(['errors' => ['role', 'email', 'password']]);
+    }
+
+    public function test_login_rejects_an_invalid_email_format_with_a_field_error(): void
+    {
+        $this->postJson('/api/v1/auth/login', [
+            'role' => 'admin',
+            'email' => 'not-an-email',
+            'password' => self::DEV_PASSWORD,
+        ])
+            ->assertStatus(422)
+            ->assertJsonPath('success', false)
+            ->assertJsonPath('message', 'Validation failed')
+            ->assertJsonPath('errors.email.0', 'Please enter a valid email address.')
+            ->assertJsonMissingPath('errors.role')
+            ->assertJsonMissingPath('errors.password');
     }
 
     public function test_login_is_rate_limited_after_five_attempts(): void

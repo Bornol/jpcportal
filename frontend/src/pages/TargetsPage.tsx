@@ -12,15 +12,14 @@ import {
   Panel,
   Select,
   StatCard,
-  StatusBadge,
-  Table,
-  Td,
   TextInput,
-  Th,
   num,
-  pct,
-  shortDate,
 } from '../components/admin/AdminUi'
+import {
+  KpiTargetDetails,
+  KpiTargetTable,
+  normaliseHrTarget,
+} from '../components/targets/KpiTargetRegister'
 import type { ApiError } from '../services/api'
 import {
   createHrTarget,
@@ -100,7 +99,7 @@ function normaliseErrorDetails(details: unknown): FieldErrors {
  * Admin KPI targets page reads, so both portals agree on progress and
  * status. No mock data.
  */
-export default function TargetsPage() {
+export default function TargetsPage({ embedded = false }: { embedded?: boolean } = {}) {
   const [filters, setFilters] = useState<HrTargetFilters>({})
   const [data, setData] = useState<ListState | null>(null)
   const [loading, setLoading] = useState(true)
@@ -280,56 +279,64 @@ export default function TargetsPage() {
 
   return (
     <AdminPage
-      title="Targets"
-      subtitle="Employee targets: assign, measure and track real progress from live task data"
+      title={embedded ? undefined : 'Targets'}
+      subtitle={embedded ? undefined : 'Employee targets: assign, measure and track real progress from live task data'}
       actions={<Button onClick={openCreate}>New target</Button>}
     >
       <FilterBar>
-        <Field label="Search" className="min-w-56 flex-1">
-          <TextInput
-            value={searchDraft}
-            onChange={(value) => setSearchDraft(value)}
-            placeholder="Title or description…"
-          />
-        </Field>
-        <Field label="Department">
-          <Select
-            value={filters.department_id ?? ''}
-            onChange={(value) => updateFilter('department_id', value)}
-            options={(options?.departments ?? []).map((d) => ({ value: d.id, label: d.name }))}
-            placeholder="All departments"
-          />
-        </Field>
-        <Field label="Employee">
-          <Select
-            key={filters.department_id ?? 'all'}
-            value={filters.employee_id ?? ''}
-            onChange={(value) => updateFilter('employee_id', value)}
-            options={employeeOptions()}
-            placeholder="All employees"
-          />
-        </Field>
-        <Field label="Academic year">
-          <Select
-            value={filters.academic_year_id ?? ''}
-            onChange={(value) => updateFilter('academic_year_id', value)}
-            options={(options?.academic_years ?? []).map((y) => ({ value: y.id, label: y.name }))}
-            placeholder="All years"
-          />
-        </Field>
-        <Field label="Status">
-          <Select
-            value={filters.status ?? ''}
-            onChange={(value) => updateFilter('status', value)}
-            options={options?.statuses ?? []}
-            placeholder="All statuses"
-          />
-        </Field>
-        <Field label="Apply">
-          <Button variant="secondary" onClick={() => updateFilter('search', searchDraft)}>
-            Search
-          </Button>
-        </Field>
+        <div className="flex w-full flex-wrap items-end gap-3">
+          <div className="flex min-w-0 flex-1 items-end gap-2 sm:min-w-[20rem]">
+            <Field label="Search" className="min-w-0 flex-1">
+              <TextInput
+                value={searchDraft}
+                onChange={(value) => setSearchDraft(value)}
+                placeholder="Title or description…"
+              />
+            </Field>
+            <Button
+              variant="secondary"
+              onClick={() => updateFilter('search', searchDraft)}
+              className="shrink-0"
+            >
+              Search
+            </Button>
+          </div>
+          <Field label="Department">
+            <Select
+              value={filters.department_id ?? ''}
+              onChange={(value) => updateFilter('department_id', value)}
+              options={(options?.departments ?? []).map((d) => ({ value: d.id, label: d.name }))}
+              placeholder="All departments"
+            />
+          </Field>
+          <Field label="Employee">
+            <Select
+              key={filters.department_id ?? 'all'}
+              value={filters.employee_id ?? ''}
+              onChange={(value) => updateFilter('employee_id', value)}
+              options={employeeOptions()}
+              placeholder="All employees"
+            />
+          </Field>
+        </div>
+        <div className="flex w-full flex-wrap items-end gap-3">
+          <Field label="Academic year">
+            <Select
+              value={filters.academic_year_id ?? ''}
+              onChange={(value) => updateFilter('academic_year_id', value)}
+              options={(options?.academic_years ?? []).map((y) => ({ value: y.id, label: y.name }))}
+              placeholder="All years"
+            />
+          </Field>
+          <Field label="Status">
+            <Select
+              value={filters.status ?? ''}
+              onChange={(value) => updateFilter('status', value)}
+              options={options?.statuses ?? []}
+              placeholder="All statuses"
+            />
+          </Field>
+        </div>
       </FilterBar>
 
       {loading ? (
@@ -359,31 +366,18 @@ export default function TargetsPage() {
               />
             ) : (
               <>
-                <Table>
-                  <thead>
-                    <tr>
-                      <Th>Target Title</Th>
-                      <Th>Employee</Th>
-                      <Th>Department</Th>
-                      <Th>Target Period</Th>
-                      <Th className="text-right">Target Value</Th>
-                      <Th className="text-right">Progress</Th>
-                      <Th>Status</Th>
-                      <Th>Actions</Th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {data.items.map((target) => (
-                      <TargetRow
-                        key={target.id}
-                        target={target}
-                        onView={() => void openView(target.id)}
-                        onEdit={() => void openEdit(target.id)}
-                        onDelete={() => setDeleting(target)}
-                      />
-                    ))}
-                  </tbody>
-                </Table>
+                <KpiTargetTable
+                  targets={data.items.map(normaliseHrTarget)}
+                  role="hr"
+                  onView={(target) => void openView(target.id)}
+                  onEdit={(target) => void openEdit(target.id)}
+                  onDelete={(target) => {
+                    const original = data.items.find((item) => item.id === target.id)
+                    if (original) setDeleting(original)
+                  }}
+                  emptyTitle="No targets match"
+                  emptyMessage="Adjust the filters, or create the first target with “New target”."
+                />
                 <Pagination meta={data.meta} onPageChange={(page) => updateFilter('page', String(page))} />
               </>
             )}
@@ -520,40 +514,7 @@ export default function TargetsPage() {
         {viewLoading && !viewTarget ? (
           <LoadingPanel label="Loading target" />
         ) : viewTarget ? (
-          <div className="space-y-2 text-sm text-slate-700">
-            <p className="text-lg font-semibold text-slate-900">{viewTarget.kpi}</p>
-            {viewTarget.description ? (
-              <p className="text-slate-600 whitespace-pre-line">{viewTarget.description}</p>
-            ) : null}
-            <dl className="grid grid-cols-2 gap-2 pt-2">
-              <dt className="text-slate-500">Employee</dt>
-              <dd className="font-medium">{viewTarget.employee_name ?? '—'}</dd>
-              <dt className="text-slate-500">Department</dt>
-              <dd className="font-medium">{viewTarget.department_name ?? '—'}</dd>
-              <dt className="text-slate-500">Period</dt>
-              <dd className="font-medium">{viewTarget.period}</dd>
-              <dt className="text-slate-500">Target value</dt>
-              <dd className="font-medium tabular-nums">
-                {viewTarget.target === null
-                  ? '—'
-                  : `${num(viewTarget.target)}${viewTarget.target_unit ? ` ${viewTarget.target_unit}` : ''}`}
-              </dd>
-              <dt className="text-slate-500">Progress</dt>
-              <dd className="font-medium tabular-nums">
-                {viewTarget.achievement_pct === null
-                  ? '— (no linked task data)'
-                  : `${pct(viewTarget.achievement_pct)} (${viewTarget.tasks_completed}/${viewTarget.tasks_total} tasks)`}
-              </dd>
-              <dt className="text-slate-500">Status</dt>
-              <dd className="font-medium">
-                <StatusBadge status={viewTarget.derived_status} />
-              </dd>
-              <dt className="text-slate-500">Start date</dt>
-              <dd className="font-medium">{shortDate(viewTarget.start_date)}</dd>
-              <dt className="text-slate-500">Due date</dt>
-              <dd className="font-medium">{shortDate(viewTarget.end_date)}</dd>
-            </dl>
-          </div>
+          <KpiTargetDetails target={normaliseHrTarget(viewTarget)} />
         ) : null}
       </Modal>
 
@@ -579,70 +540,4 @@ export default function TargetsPage() {
       </Modal>
     </AdminPage>
   )
-}
-
-function TargetRow({
-  target,
-  onView,
-  onEdit,
-  onDelete,
-}: {
-  target: HrTargetItem
-  onView: () => void
-  onEdit: () => void
-  onDelete: () => void
-}) {
-  return (
-    <tr className="border-b border-slate-100 last:border-0">
-      <Td>
-        <p className="font-medium text-slate-800">{target.kpi}</p>
-        {target.description ? (
-          <p className="text-[11px] text-slate-400 max-w-xs truncate">{target.description}</p>
-        ) : null}
-      </Td>
-      <Td>
-        <p className="font-semibold text-slate-700">{target.employee_name}</p>
-        <p className="text-[11px] text-slate-400">{target.employee_number}</p>
-      </Td>
-      <Td className="text-slate-500">{target.department_name ?? '—'}</Td>
-      <Td className="text-slate-500 text-xs">{target.period}</Td>
-      <Td className="text-right tabular-nums">
-        {target.target === null ? '—' : num(target.target)}
-        {target.target_unit ? <span className="text-[11px] text-slate-400"> {target.target_unit}</span> : null}
-      </Td>
-      <Td className="text-right tabular-nums">
-        <div className="flex items-center justify-end gap-2">
-          <div className="h-1.5 w-16 rounded-full bg-slate-100 overflow-hidden">
-            <div
-              className={`h-full rounded-full ${toneForProgress(target.achievement_pct)}`}
-              style={{ width: `${Math.min(Math.max(target.achievement_pct ?? 0, 0), 100)}%` }}
-            />
-          </div>
-          <span className="font-semibold">
-            {target.achievement_pct === null ? '—' : pct(target.achievement_pct, 0)}
-          </span>
-        </div>
-        <p className="text-[10px] text-slate-400 pt-1">
-          {target.tasks_completed}/{target.tasks_total} tasks
-        </p>
-      </Td>
-      <Td>
-        <StatusBadge status={target.derived_status} />
-      </Td>
-      <Td>
-        <div className="flex gap-1.5">
-          <Button variant="ghost" onClick={onView}>View</Button>
-          <Button variant="ghost" onClick={onEdit}>Edit</Button>
-          <Button variant="ghost" className="!text-rose-600" onClick={onDelete}>Delete</Button>
-        </div>
-      </Td>
-    </tr>
-  )
-}
-
-function toneForProgress(value: number | null): string {
-  if (value === null) return 'bg-slate-300'
-  if (value >= 100) return 'bg-emerald-500'
-  if (value >= 50) return 'bg-jpc-500'
-  return 'bg-amber-400'
 }

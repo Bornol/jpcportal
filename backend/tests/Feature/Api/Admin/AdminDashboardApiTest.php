@@ -168,6 +168,40 @@ class AdminDashboardApiTest extends TestCase
             ->assertJsonPath('data.completed_tasks', 2);
     }
 
+    public function test_report_monitoring_summary_counts_real_reports_and_supports_late_filter(): void
+    {
+        $department = Department::factory()->create();
+        $employee = $this->employeeUser($department);
+
+        Report::factory()->create(['employee_id' => $employee->id, 'status' => 'approved']);
+        Report::factory()->create(['employee_id' => $employee->id, 'status' => 'submitted']);
+        Report::factory()->create(['employee_id' => $employee->id, 'status' => 'revision_required']);
+        Report::factory()->late()->create(['employee_id' => $employee->id, 'status' => 'submitted']);
+
+        $this->getJson('/api/v1/admin/report-monitoring?per_page=50')
+            ->assertOk()
+            ->assertJsonStructure([
+                'data' => [
+                    'items',
+                    'summary' => ['total', 'approved', 'pending', 'returned', 'revision_required', 'submitted', 'under_review', 'late'],
+                    'meta' => ['current_page', 'last_page', 'total'],
+                ],
+            ])
+            ->assertJsonPath('data.summary.total', 4)
+            ->assertJsonPath('data.summary.approved', 1)
+            ->assertJsonPath('data.summary.pending', 2)
+            ->assertJsonPath('data.summary.returned', 1)
+            ->assertJsonPath('data.summary.revision_required', 1)
+            ->assertJsonPath('data.summary.late', 1);
+
+        // The monitoring UI historically sends `late=1`; it must select the
+        // same real rows as `status=late`.
+        $this->getJson('/api/v1/admin/report-monitoring?late=1&per_page=50')
+            ->assertOk()
+            ->assertJsonCount(1, 'data.items')
+            ->assertJsonPath('data.items.0.is_late', true);
+    }
+
     public function test_employee_progress_list_is_paginated_with_items_and_meta(): void
     {
         $department = Department::factory()->create();

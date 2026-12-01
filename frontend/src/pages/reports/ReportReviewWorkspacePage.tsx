@@ -14,6 +14,7 @@ import { ReviewerCommentSection } from '../../components/reports/ReviewerComment
 import { VersionComparisonModal } from '../../components/reports/VersionComparisonModal'
 import { ReportReviewActionModal, type ReviewActionType } from '../../components/reports/ReportReviewActionModal'
 import { AiReportSummaryDisclaimer } from '../../components/ai/AiReportSummaryDisclaimer'
+import ProtectedFileActions from '../../components/reports/ProtectedFileActions'
 
 
 const STATUS_BADGES: Record<ReportWorkflowStatus, { bg: string; text: string; label: string }> = {
@@ -217,7 +218,7 @@ export const ReportReviewWorkspacePage: React.FC = () => {
               <span className={`px-3 py-1 rounded-full text-xs font-bold border ${badge.bg} ${badge.text}`}>
                 {badge.label}
               </span>
-              <span className="px-2.5 py-0.5 rounded-md bg-indigo-50 border border-indigo-200 text-indigo-700 text-xs font-bold font-mono">
+              <span className="px-2.5 py-0.5 rounded-md bg-indigo-50 border border-indigo-200 text-indigo-700 text-xs font-bold">
                 Version {report.version}.0
               </span>
               {report.is_late && (
@@ -348,7 +349,7 @@ export const ReportReviewWorkspacePage: React.FC = () => {
             <h3 className="text-sm font-bold text-gray-900 uppercase tracking-wider mb-4 pb-2 border-b border-gray-100">
               Submitted Report Content
             </h3>
-            <div className="prose max-w-none text-sm font-mono text-gray-800 whitespace-pre-wrap leading-relaxed bg-gray-50 p-6 rounded-xl border border-gray-200">
+            <div className="prose max-w-none text-sm text-gray-800 whitespace-pre-wrap leading-relaxed bg-gray-50 p-6 rounded-xl border border-gray-200">
               {report.content || <span className="text-gray-400 italic">No direct text provided.</span>}
             </div>
 
@@ -369,17 +370,21 @@ export const ReportReviewWorkspacePage: React.FC = () => {
                 <h4 className="text-xs font-bold text-gray-700 uppercase tracking-wider mb-3">
                   Attached Evidentiary Files
                 </h4>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div className="space-y-2">
                   {report.files.map((file) => (
-                    <div
-                      key={file.id}
-                      className="flex items-center justify-between p-3 bg-white rounded-xl border border-gray-200 hover:border-indigo-300 transition-colors"
-                    >
-                      <div className="flex items-center gap-2 overflow-hidden">
-                        <span className="text-indigo-500 flex-shrink-0">📎</span>
-                        <span className="text-xs font-medium text-gray-800 truncate">{file.file_name}</span>
+                    <div key={file.id} className="flex items-center justify-between gap-3">
+                      <div className="flex-1">
+                        <ProtectedFileActions
+                          layout="list"
+                          files={[{
+                            id: file.id,
+                            name: file.file_name,
+                            url: `/reports/${report.id}/files/${file.id}`,
+                            download_url: `/reports/${report.id}/files/${file.id}?download=1`,
+                          }]}
+                        />
                       </div>
-                      <span className="text-[11px] text-gray-400 font-mono flex-shrink-0">
+                      <span className="text-[11px] text-gray-400 flex-shrink-0">
                         {Math.round(file.file_size / 1024)} KB
                       </span>
                     </div>
@@ -473,7 +478,7 @@ export const ReportReviewWorkspacePage: React.FC = () => {
               >
                 <div className="space-y-1">
                   <div className="flex items-center gap-2">
-                    <span className="px-2 py-0.5 rounded bg-indigo-100 text-indigo-800 font-bold font-mono text-xs">
+                    <span className="px-2 py-0.5 rounded bg-indigo-100 text-indigo-800 font-bold text-xs">
                       v{v.version_number}.0
                     </span>
                     <span className="text-xs font-bold text-gray-900">{v.title}</span>

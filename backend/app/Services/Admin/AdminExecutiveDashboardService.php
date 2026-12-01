@@ -24,14 +24,11 @@ use Illuminate\Support\Facades\DB;
  *  - Aggregation happens in SQL (COUNT/SUM/AVG + conditional sums), not by
  *    loading whole tables into memory and looping in PHP.
  *  - Nothing is labelled "AI" unless an AI pipeline actually produced it.
- *    `ai_executive_summary` delegates to AdminInsightService and reports
- *    `available: false` with the message "No AI insight available" when the
- *    ai_insights table holds no generated rows. In this installation it is
- *    empty and the stored validation scores are development sample data, so
- *    they are returned with `validation_is_sample_data: true`.
- *  - The rule-based digest is exposed as `operational_digest` — a separate
- *    key from the AI summary — so the frontend can never present computed
- *    arithmetic as a machine-generated finding.
+ *    `ai_executive_summary` delegates to AdminInsightService and returns
+ *    `available: false` (with no technical provider details) when no verified
+ *    AI-generated executive insight exists. The rule-based digest is exposed
+ *    separately as `operational_digest` so the frontend can never present
+ *    computed arithmetic as a machine-generated finding.
  *
  * NOTE: the response is a strict SUPERSET of the previous payload — every key
  * this service returned before is still present, so existing consumers
@@ -152,35 +149,33 @@ class AdminExecutiveDashboardService
     /**
      * AI executive summary.
      *
-     * Reports ONLY what the AI subsystem actually produced. In this
-     * installation `ai_insights` is empty and the stored validation rows came
-     * from the development seeder, so the payload correctly reports
-     * "No AI insight available" and flags the scores as sample data.
+     * Reports ONLY genuine, persisted AI-generated executive insights. When no
+     * verified insight exists the payload is `available: false` with a null
+     * content, and the Executive Report hides the section entirely. Technical
+     * provider/model status is deliberately not part of this payload — it
+     * belongs to the AI & NLP Monitoring page.
      *
      * @return array<string, mixed>
      */
     private function aiExecutiveSummary(): array
     {
         $insightService = app(AdminInsightService::class);
-        $insights = $insightService->insights();
-        $validation = $insightService->validationOverview();
-        $provider = $insightService->providerStatus();
-
-        $recent = collect($insights['items'])
-            ->sortByDesc(fn (array $item) => $item['generated_at'] ?? '')
-            ->take(3)
-            ->values()
-            ->all();
+        $insight = $insightService->latestExecutiveInsight();
 
         return [
-            'available' => $insights['available'],
-            'generated' => $insights['available'],
-            'message' => $insights['available'] ? null : AdminInsightService::MESSAGE_NONE,
-            'items' => $recent,
-            'total' => $insights['counts']['total'],
-            'validation_score' => $validation['avg_score'],
-            'validation_is_sample_data' => $validation['is_sample_data'],
-            'provider_status' => $provider,
+            'available' => $insight !== null,
+            'generated' => $insight !== null,
+            'message' => $insight === null ? AdminInsightService::MESSAGE_NONE : null,
+            'content' => $insight['content'] ?? null,
+            'generated_at' => $insight['generated_at'] ?? null,
+            'period' => $insight['period'] ?? null,
+            'source' => $insight !== null ? 'ai_generated' : null,
+            'human_verification_required' => (bool) ($insight['human_verification_required'] ?? true),
+            'advisory_only' => (bool) ($insight['advisory_only'] ?? true),
+            'disclaimer' => $insight !== null
+                ? 'AI-generated advisory insight based on the live metrics in this report. Verify against source records before administrative action.'
+                : null,
+            'total' => $insight !== null ? 1 : 0,
         ];
     }
 

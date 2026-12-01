@@ -4,6 +4,7 @@ import { getAdminReport, overrideAdminReport } from '../../services/adminPortalS
 import type { AdminReportDetail } from '../../services/adminPortalService'
 import { PATHS } from '../../routes/paths'
 import { AiReportSummaryDisclaimer } from '../../components/ai/AiReportSummaryDisclaimer'
+import ProtectedFileActions from '../../components/reports/ProtectedFileActions'
 
 export default function AdminReportDetailPage() {
   const { reportId } = useParams()
@@ -50,7 +51,7 @@ export default function AdminReportDetailPage() {
 
   return (
     <div className="p-6 max-w-5xl mx-auto space-y-6">
-      <button onClick={() => navigate(PATHS.adminReports)} className="text-sm font-semibold text-gray-500 hover:text-gray-900 flex items-center gap-1">
+      <button onClick={() => navigate(PATHS.adminReportMonitoring)} className="text-sm font-semibold text-gray-500 hover:text-gray-900 flex items-center gap-1">
         ← Back to Reports Center
       </button>
 
@@ -58,7 +59,7 @@ export default function AdminReportDetailPage() {
       <div className="bg-white border border-gray-200 rounded-3xl p-6 sm:p-8 shadow-sm space-y-4">
         <div className="flex justify-between items-start">
           <div>
-            <span className="text-xs bg-gray-100 font-mono font-bold px-2.5 py-1 rounded-lg text-gray-700">v{report.version}</span>
+            <span className="text-xs bg-gray-100 font-bold px-2.5 py-1 rounded-lg text-gray-700">v{report.version}</span>
             <span className={`ml-2 text-xs px-2.5 py-1 rounded-lg font-bold ${report.status === 'approved' ? 'bg-emerald-100 text-emerald-800' : 'bg-blue-100 text-blue-800'}`}>
               {report.status.toUpperCase()}
             </span>
@@ -99,6 +100,13 @@ export default function AdminReportDetailPage() {
           <AiReportSummaryDisclaimer className="mt-3" />
         </div>
       </div>
+
+      {report.files.length > 0 && (
+        <div className="bg-white border border-gray-200 rounded-3xl p-6 shadow-sm space-y-3">
+          <h3 className="font-extrabold text-gray-900 text-base">Submitted Attachments</h3>
+          <ProtectedFileActions layout="list" files={report.files} />
+        </div>
+      )}
 
       {/* Administrative Override Panel */}
       <div className="bg-white border border-rose-200 rounded-3xl p-6 sm:p-8 shadow-sm space-y-4">

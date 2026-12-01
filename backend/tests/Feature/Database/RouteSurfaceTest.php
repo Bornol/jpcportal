@@ -103,6 +103,7 @@ class RouteSurfaceTest extends TestCase
             'api/v1/department-head/dashboard',
             'api/v1/department-head/reports',
             'api/v1/department-head/reports/{report}',
+            'api/v1/department-head/reports/{report}/files/{file}',
             'api/v1/department-head/reports/{report}/review',
             'api/v1/department-head/employees',
             'api/v1/department-head/tasks',

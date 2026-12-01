@@ -6,6 +6,15 @@ interface Props {
   loading?: boolean
 }
 
+/** Backend validation scores are already percentages; do not multiply by 100. */
+function formatScore(value: number | null | undefined): string {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return '—'
+  }
+
+  return `${Math.round(value)}%`
+}
+
 export function RequirementValidationCard({ validation, loading }: Props) {
   const [expandedId, setExpandedId] = useState<number | null>(null)
 
@@ -61,7 +70,7 @@ export function RequirementValidationCard({ validation, loading }: Props) {
             {validation.requirement_match}
           </span>
           <span className="text-xs font-bold text-gray-500 bg-gray-100 px-3 py-1.5 rounded-full">
-            Confidence: {(validation.confidence_score * 100).toFixed(0)}%
+            Confidence: {formatScore(validation.confidence_score)}
           </span>
         </div>
       </div>
@@ -78,19 +87,19 @@ export function RequirementValidationCard({ validation, loading }: Props) {
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
         <div className="bg-gray-50 p-3.5 rounded-2xl border border-gray-100 text-center">
           <span className="text-[10px] uppercase font-bold text-gray-400 block mb-1">Overall Score</span>
-          <span className="text-xl font-black text-gray-900">{Math.round(validation.overall_score * 100)}%</span>
+          <span className="text-xl font-black text-gray-900">{formatScore(validation.overall_score)}</span>
         </div>
         <div className="bg-gray-50 p-3.5 rounded-2xl border border-gray-100 text-center">
           <span className="text-[10px] uppercase font-bold text-gray-400 block mb-1">Task Alignment</span>
-          <span className="text-xl font-black text-blue-600">{Math.round(validation.task_alignment_score * 100)}%</span>
+          <span className="text-xl font-black text-blue-600">{formatScore(validation.task_alignment_score)}</span>
         </div>
         <div className="bg-gray-50 p-3.5 rounded-2xl border border-gray-100 text-center">
           <span className="text-[10px] uppercase font-bold text-gray-400 block mb-1">Reference Anchor</span>
-          <span className="text-xl font-black text-indigo-600">{Math.round(validation.reference_anchor_score * 100)}%</span>
+          <span className="text-xl font-black text-indigo-600">{formatScore(validation.reference_anchor_score)}</span>
         </div>
         <div className="bg-gray-50 p-3.5 rounded-2xl border border-gray-100 text-center">
           <span className="text-[10px] uppercase font-bold text-gray-400 block mb-1">Evidence Support</span>
-          <span className="text-xl font-black text-emerald-600">{Math.round(validation.evidence_score * 100)}%</span>
+          <span className="text-xl font-black text-emerald-600">{formatScore(validation.evidence_score)}</span>
         </div>
       </div>
 
@@ -154,8 +163,8 @@ export function RequirementValidationCard({ validation, loading }: Props) {
                 {isExpanded && (
                   <div className="px-4 pb-4 pt-1 border-t border-gray-100 space-y-2 text-xs">
                     {item.evidence && (
-                      <div className="p-3 bg-gray-50 rounded-xl border border-gray-100 font-mono text-[11px] text-gray-800">
-                        <strong className="block text-gray-400 font-sans text-[10px] uppercase mb-1">
+                      <div className="p-3 bg-gray-50 rounded-xl border border-gray-100 text-[11px] text-gray-800">
+                        <strong className="block text-gray-400 text-[10px] uppercase mb-1">
                           Report Evidence Quote:
                         </strong>
                         "{item.evidence}"

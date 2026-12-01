@@ -77,12 +77,12 @@ export default function AdminReportsPage() {
                   <td className="py-3.5 px-4 font-semibold text-gray-900">
                     <div className="flex items-center gap-2">
                       <span>{r.title}</span>
-                      <span className="text-[10px] bg-gray-100 px-1.5 py-0.5 rounded font-mono">v{r.version}</span>
+                      <span className="text-[10px] bg-gray-100 px-1.5 py-0.5 rounded">v{r.version}</span>
                     </div>
                   </td>
                   <td className="py-3.5 px-4">{r.employee_name}</td>
                   <td className="py-3.5 px-4 font-medium text-gray-600">{r.department_name}</td>
-                  <td className="py-3.5 px-4 text-gray-600 text-xs font-mono">{r.task_title}</td>
+                  <td className="py-3.5 px-4 text-gray-600 text-xs">{r.task_title}</td>
                   <td className="py-3.5 px-4">
                     <span className={`text-xs px-2.5 py-1 rounded-full font-bold ${r.status === 'approved' ? 'bg-emerald-100 text-emerald-800' : (r.status === 'revision_required' ? 'bg-orange-100 text-orange-800' : 'bg-blue-100 text-blue-800')}`}>
                       {r.status.replace(/_/g, ' ').toUpperCase()}

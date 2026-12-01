@@ -176,7 +176,7 @@ export default function AdminDepartmentComparisonPage() {
             {rows.map((row) => (
               <tr key={row.id} className="border-b border-slate-100 last:border-0">
                 <Td className="font-semibold text-slate-800">{row.name}</Td>
-                <Td className="font-mono text-xs text-slate-500">{row.code}</Td>
+                <Td className="text-xs text-slate-500">{row.code}</Td>
                 <Td className="text-right tabular-nums">{num(row.employees)}</Td>
                 <Td className="text-right tabular-nums">{num(row.activeEmployees)}</Td>
                 <Td className="text-right tabular-nums">{num(row.tasks)}</Td>

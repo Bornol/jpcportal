@@ -92,13 +92,13 @@ export default function DepartmentReportsPage() {
                   <td className="py-3.5 px-4 font-medium text-gray-900">
                     <div className="flex items-center gap-2">
                       <span>{r.title}</span>
-                      <span className="text-[10px] bg-gray-100 text-gray-600 px-1.5 py-0.5 rounded font-mono">v{r.version}</span>
+                      <span className="text-[10px] bg-gray-100 text-gray-600 px-1.5 py-0.5 rounded">v{r.version}</span>
                       {r.is_late && <span className="text-[10px] bg-red-100 text-red-700 px-1.5 py-0.5 rounded font-bold">LATE</span>}
                     </div>
                   </td>
                   <td className="py-3.5 px-4">
                     <div className="font-medium text-gray-900">{r.employee_name}</div>
-                    <div className="text-xs text-gray-400 font-mono">{r.employee_number}</div>
+                    <div className="text-xs text-gray-400">{r.employee_number}</div>
                   </td>
                   <td className="py-3.5 px-4 text-gray-600 font-medium">{r.task_title}</td>
                   <td className="py-3.5 px-4 text-gray-500 text-xs">

@@ -3,6 +3,7 @@
 namespace App\Services\Admin;
 
 use App\Enums\ReportStatus;
+use App\Models\AcademicYear;
 use App\Models\Announcement;
 use App\Models\Department;
 use App\Models\Employee;
@@ -10,6 +11,7 @@ use App\Models\EmployeeTarget;
 use App\Models\MonthlyAchievement;
 use App\Models\Report;
 use App\Models\TaskAssignment;
+use App\Support\AiValidationProvenance;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
@@ -34,6 +36,8 @@ class AdminMonitoringService
     public const TASK_OVERDUE = 'overdue';
 
     private const DONE_STATUSES = ['completed', 'approved'];
+
+    public function __construct(private readonly AiValidationProvenance $provenance) {}
 
     /**
      * An assignment may carry its own due_date, otherwise it inherits the
@@ -184,14 +188,72 @@ class AdminMonitoringService
      */
     public function reports(array $filters): LengthAwarePaginator
     {
-        $query = Report::query()
+        $perPage = min((int) ($filters['per_page'] ?? 15), 100);
+
+        return $this->reportQuery($filters)
+            ->orderByDesc('id')
+            ->paginate($perPage)
+            ->through(fn (Report $report) => $this->reportRow($report));
+    }
+
+    /**
+     * Headline counts for the report monitoring cards.
+     *
+     * As with task monitoring, the status/overdue filter is removed from the
+     * scope so the cards continue to describe the selected population. Every
+     * bucket is derived from the same `reports` table the register reads.
+     *
+     * @param  array<string, mixed>  $filters
+     * @return array{total: int, approved: int, pending: int, returned: int, revision_required: int, submitted: int, under_review: int, late: int}
+     */
+    public function reportSummary(array $filters): array
+    {
+        $scope = $filters;
+        unset($scope['status'], $scope['late']);
+        $query = $this->reportQuery($scope);
+        $returned = (clone $query)->whereIn('status', [
+            ReportStatus::RevisionRequired->value,
+            ReportStatus::Rejected->value,
+        ])->count();
+
+        return [
+            'total' => (clone $query)->count(),
+            'approved' => (clone $query)->where('status', ReportStatus::Approved->value)->count(),
+            'pending' => (clone $query)->whereIn('status', [
+                ReportStatus::Submitted->value,
+                ReportStatus::UnderReview->value,
+                ReportStatus::Resubmitted->value,
+            ])->count(),
+            'returned' => $returned,
+            // The legacy report card labels this bucket "needs revision"; keep
+            // the alias so that page keeps working without a second query.
+            'revision_required' => $returned,
+            'submitted' => (clone $query)->whereNotNull('submitted_at')->count(),
+            'under_review' => (clone $query)->where('status', ReportStatus::UnderReview->value)->count(),
+            'late' => (clone $query)->where('is_late', true)->count(),
+        ];
+    }
+
+    /**
+     * Shared report query for the register and its summary.
+     *
+     * @param  array<string, mixed>  $filters
+     */
+    private function reportQuery(array $filters): Builder
+    {
+        $status = (string) ($filters['status'] ?? '');
+        if (! empty($filters['late'])) {
+            $status = 'late';
+        }
+
+        return Report::query()
             ->with([
                 'employee:id,first_name,last_name,employee_number,department_id',
                 'employee.department:id,name',
                 'task:id,title',
                 // Eager-load callbacks receive the relation instance, so this
                 // closure must not be type-hinted as an Eloquent Builder.
-                'aiValidationResults' => fn ($results) => $results->latest('id'),
+                'aiValidationResults' => fn ($results) => $results->with('aiAnalysis')->latest('id'),
             ])
             ->when(! empty($filters['department_id']), fn (Builder $q) => $q->whereHas(
                 'employee',
@@ -202,9 +264,9 @@ class AdminMonitoringService
             ->withCount('approvals')
             ->when(! empty($filters['from_date']), fn (Builder $q) => $q->whereDate('deadline', '>=', $filters['from_date']))
             ->when(! empty($filters['to_date']), fn (Builder $q) => $q->whereDate('deadline', '<=', $filters['to_date']))
-            ->when(($filters['status'] ?? null) === 'late', fn (Builder $q) => $q->where('is_late', true))
-            ->when(($filters['status'] ?? null) === 'not_submitted', fn (Builder $q) => $q->where('status', ReportStatus::Draft->value))
-            ->when(! empty($filters['status']) && in_array($filters['status'], self::REPORT_STATUS_VALUES, true), fn (Builder $q) => $q->where('status', $filters['status']))
+            ->when($status === 'late', fn (Builder $q) => $q->where('is_late', true))
+            ->when($status === 'not_submitted', fn (Builder $q) => $q->where('status', ReportStatus::Draft->value))
+            ->when($status !== '' && in_array($status, self::REPORT_STATUS_VALUES, true), fn (Builder $q) => $q->where('status', $status))
             ->when(! empty($filters['search']), function (Builder $q) use ($filters) {
                 $term = '%'.str_replace(['%', '_'], ['\%', '\_'], (string) $filters['search']).'%';
                 $q->where(function (Builder $inner) use ($term) {
@@ -213,14 +275,13 @@ class AdminMonitoringService
                 });
             })
             ->when(! empty($filters['ai_result']), function (Builder $q) use ($filters) {
+                $scored = fn (Builder $v) => $v->whereNotNull('overall_score')
+                    ->whereHas('aiAnalysis', fn (Builder $a) => $this->provenance->scopeGenuine($a));
+
                 $filters['ai_result'] === 'scored'
-                    ? $q->whereHas('aiValidationResults', fn (Builder $v) => $v->whereNotNull('overall_score'))
-                    : $q->whereDoesntHave('aiValidationResults', fn (Builder $v) => $v->whereNotNull('overall_score'));
+                    ? $q->whereHas('aiValidationResults', $scored)
+                    : $q->whereDoesntHave('aiValidationResults', $scored);
             });
-
-        $perPage = min((int) ($filters['per_page'] ?? 15), 100);
-
-        return $query->orderByDesc('id')->paginate($perPage)->through(fn (Report $report) => $this->reportRow($report));
     }
 
     /**
@@ -527,6 +588,20 @@ class AdminMonitoringService
     public function options(): array
     {
         return [
+            'institution' => [
+                'name' => (string) config('jpc.institution.name'),
+                'system_name' => (string) config('jpc.institution.system_name'),
+            ],
+            'academic_years' => AcademicYear::query()
+                ->orderByDesc('start_date')
+                ->get(['id', 'name', 'start_date', 'end_date', 'status'])
+                ->map(fn (AcademicYear $year) => [
+                    'id' => $year->id,
+                    'name' => $year->name,
+                    'start_date' => $year->start_date?->toDateString(),
+                    'end_date' => $year->end_date?->toDateString(),
+                    'status' => $year->status,
+                ])->all(),
             'departments' => Department::query()->orderBy('name')->get(['id', 'name'])
                 ->map(fn (Department $d) => ['id' => $d->id, 'name' => $d->name])->all(),
             'employees' => Employee::query()
@@ -621,7 +696,19 @@ class AdminMonitoringService
      */
     private function reportRow(Report $report): array
     {
-        $validation = $report->aiValidationResults?->first();
+        $results = $report->aiValidationResults ?? collect();
+        $validation = $results->first(function ($result): bool {
+            $analysis = $result->aiAnalysis;
+
+            return $this->provenance->isGenuine($analysis?->provider, $analysis?->model, $analysis?->status);
+        });
+        $samplePresent = $results->contains(function ($result): bool {
+            $analysis = $result->aiAnalysis;
+
+            return $this->provenance->isSample($analysis?->provider, $analysis?->model);
+        });
+        $analysis = $validation?->aiAnalysis;
+        $score = $validation?->overall_score;
 
         return [
             'id' => $report->id,
@@ -640,11 +727,26 @@ class AdminMonitoringService
             'is_late' => (bool) $report->is_late,
             'ai_status' => $report->ai_status,
             // overall_score is a 0..1 fraction; expose a 0..100 percentage and
-            // null when the AI pipeline has not scored this report.
-            'ai_validation_score' => $validation?->overall_score === null
+            // null unless a real provider completed the validation run.
+            'ai_validation_score' => $score === null || ! is_numeric($score)
                 ? null
-                : round(max(0.0, min(1.0, (float) $validation->overall_score)) * 100, 2),
+                : round(max(0.0, min(1.0, (float) $score)) * 100, 2),
             'ai_result' => $validation?->result,
+            'ai_validation_available' => $validation !== null,
+            'ai_validation_provenance' => $validation !== null
+                ? 'ai_generated'
+                : ($samplePresent ? 'sample_excluded' : 'unavailable'),
+            'ai_validation_message' => $validation !== null
+                ? null
+                : 'AI Validation Unavailable',
+            'ai_validation_provider' => $analysis?->provider,
+            'ai_validation_model' => $analysis?->model,
+            'ai_validation_generated_at' => $validation?->created_at?->toIso8601String(),
+            'ai_validation_history_count' => $results->filter(function ($result): bool {
+                $run = $result->aiAnalysis;
+
+                return $this->provenance->isGenuine($run?->provider, $run?->model, $run?->status);
+            })->count(),
             'approvals_count' => (int) $report->approvals_count,
             'approval_status' => (int) $report->approvals_count > 0 ? 'approved' : $report->status?->value,
         ];

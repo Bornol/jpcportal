@@ -7,10 +7,14 @@ use App\Models\AiFinding;
 use App\Models\Report;
 use App\Models\ReportFile;
 use App\Services\AiReports\ReportAnalysisService;
+use App\Services\Reports\ReportVersionService;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Throwable;
 
 /**
  * AI/OCR Processing Center (Phase 4).
@@ -23,6 +27,7 @@ class AiReportController extends Controller
 {
     public function __construct(
         private readonly ReportAnalysisService $analysis,
+        private readonly ReportVersionService $versionService,
     ) {}
 
     public function index(Request $request): JsonResponse
@@ -215,23 +220,41 @@ class AiReportController extends Controller
             ->where('report_id', '!=', $report->id)
             ->exists();
 
-        $storedName = Str::uuid() . '.' . $uploadedFile->getClientOriginalExtension();
-        $path = $uploadedFile->storeAs('private/reports/' . $report->id, $storedName);
+        $storedPath = null;
 
-        $version = $report->versions()->latest('id')->first();
+        try {
+            $reportFile = DB::transaction(function () use ($request, $report, $uploadedFile, $originalName, $mime, $size, $checksum, &$storedPath) {
+                // A report without a snapshot is still a valid upload target;
+                // resolve/reuse its current version before writing the file row.
+                $version = $this->versionService->ensureForReport($report, $request->user());
 
-        $reportFile = ReportFile::create([
-            'report_id' => $report->id,
-            'report_version_id' => $version?->id,
-            'original_filename' => $originalName,
-            'stored_filename' => $storedName,
-            'storage_disk' => 'local',
-            'file_path' => $path,
-            'mime_type' => $mime,
-            'file_size' => $size,
-            'checksum' => $checksum,
-            'uploaded_by' => $request->user()->id,
-        ]);
+                $storedName = Str::uuid() . '.' . $uploadedFile->getClientOriginalExtension();
+                $storedPath = $uploadedFile->storeAs('private/reports/' . $report->id, $storedName);
+
+                return ReportFile::create([
+                    'report_id' => $report->id,
+                    'report_version_id' => $version->id,
+                    'original_filename' => $originalName,
+                    'stored_filename' => $storedName,
+                    'storage_disk' => 'local',
+                    'file_path' => $storedPath,
+                    'mime_type' => $mime,
+                    'file_size' => $size,
+                    'checksum' => $checksum,
+                    'uploaded_by' => $request->user()->id,
+                ]);
+            });
+        } catch (Throwable $exception) {
+            if ($storedPath !== null) {
+                try {
+                    Storage::disk('local')->delete($storedPath);
+                } catch (Throwable) {
+                    // Preserve the original failure.
+                }
+            }
+
+            throw $exception;
+        }
 
         return ApiResponse::success(
             'Document uploaded successfully' . ($isDuplicate ? ' (Potential Duplicate File flagged)' : ''),

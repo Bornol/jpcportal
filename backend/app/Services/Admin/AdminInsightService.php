@@ -9,6 +9,7 @@ use App\Models\Employee;
 use App\Models\Report;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
+use App\Support\AiValidationProvenance;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
@@ -31,6 +32,8 @@ use Illuminate\Support\Facades\DB;
 class AdminInsightService
 {
     public const MESSAGE_NONE = 'No AI insight available';
+
+    public function __construct(private readonly AiValidationProvenance $provenance) {}
 
     /**
      * Full payload for the admin "AI Insights" section.
@@ -363,6 +366,106 @@ class AdminInsightService
     }
 
     /**
+     * Latest genuine AI-generated executive insight (institution scope).
+     * Returns null when no verified non-sample executive insight exists, which
+     * lets the Executive Report hide the section instead of showing technical
+     * provider warnings or fabricated content.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function latestExecutiveInsight(): ?array
+    {
+        $insight = AiInsight::query()
+            ->where('type', AiInsightType::EXECUTIVE_INSIGHT->value)
+            ->orderByDesc('generated_at')
+            ->orderByDesc('id')
+            ->limit(50)
+            ->get()
+            ->first(fn (AiInsight $row) => ! $this->isSampleInsight($row));
+
+        if ($insight === null) {
+            return null;
+        }
+
+        $provenance = (array) (data_get($insight->metadata, 'provenance') ?? []);
+
+        return [
+            'id' => $insight->id,
+            'content' => $insight->content,
+            'generated_at' => $insight->generated_at?->toIso8601String(),
+            'provider' => $provenance['provider'] ?? null,
+            'model' => $provenance['model'] ?? null,
+            'period' => $provenance['period'] ?? null,
+            'human_verification_required' => (bool) ($provenance['human_verification_required'] ?? true),
+            'advisory_only' => (bool) ($provenance['advisory_only'] ?? true),
+        ];
+    }
+
+    /**
+     * Technical monitoring payload for the AI & NLP Monitoring page.
+     *
+     * Contains provider/model status, connection state, the last successful
+     * request, run history and recorded error messages. This is the ONLY place
+     * these technical details are exposed; the Executive Report intentionally
+     * receives none of them.
+     *
+     * @return array<string, mixed>
+     */
+    public function monitoring(): array
+    {
+        $runs = $this->analysisRuns([]);
+
+        $failed = $runs->filter(fn (array $row) => ($row['status'] ?? null) === 'failed'
+            || ! empty($row['error_message']));
+
+        $live = $runs->reject(fn (array $row) => (bool) ($row['is_sample_data'] ?? false));
+
+        return [
+            'provider_status' => $this->providerStatus(),
+            'request_history' => $runs->take(25)->values()->all(),
+            'insight_history' => $this->insightHistory(),
+            'error_logs' => $failed->take(25)->values()->all(),
+            'counts' => [
+                'total_runs' => $runs->count(),
+                'live_runs' => $live->count(),
+                'sample_runs' => $runs->count() - $live->count(),
+                'failed_runs' => $failed->count(),
+            ],
+            'latest_executive_insight' => $this->latestExecutiveInsight(),
+        ];
+    }
+
+    /**
+     * Recent AI insight generations (the executive insight path) so monitoring
+     * shows real successful requests even when no report analysis has run.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function insightHistory(int $limit = 25): array
+    {
+        return AiInsight::query()
+            ->orderByDesc('generated_at')
+            ->orderByDesc('id')
+            ->limit($limit)
+            ->get()
+            ->map(function (AiInsight $insight) {
+                $provenance = (array) (data_get($insight->metadata, 'provenance') ?? []);
+
+                return [
+                    'id' => $insight->id,
+                    'type' => $insight->type?->value,
+                    'provider' => $provenance['provider'] ?? null,
+                    'model' => $provenance['model'] ?? null,
+                    'scope' => $provenance['scope'] ?? null,
+                    'status' => 'completed',
+                    'generated_at' => $insight->generated_at?->toIso8601String(),
+                    'is_sample_data' => $this->isSampleInsight($insight),
+                ];
+            })
+            ->all();
+    }
+
+    /**
      * Toolbar options — types come from the enum, never from a hardcoded list.
      *
      * @return array<string, mixed>
@@ -399,26 +502,12 @@ class AdminInsightService
      */
     private function isLiveRun(?string $provider, ?string $model): bool
     {
-        $provider = strtolower(trim((string) $provider));
-        $model = strtolower(trim((string) $model));
-
-        if ($provider === '' || $provider === 'null') {
-            return false;
-        }
-
-        return ! $this->isSampleRun($provider, $model);
+        return $this->provenance->isGenuine($provider, $model);
     }
 
     private function isSampleRun(?string $provider, ?string $model): bool
     {
-        $provider = strtolower((string) $provider);
-        $model = strtolower((string) $model);
-
-        return str_contains($provider, 'sample')
-            || str_contains($provider, 'fake')
-            || str_contains($provider, 'stub')
-            || str_contains($model, 'sample')
-            || str_contains($model, 'development');
+        return $this->provenance->isSample($provider, $model);
     }
 
     private function isSampleInsight(AiInsight $insight): bool

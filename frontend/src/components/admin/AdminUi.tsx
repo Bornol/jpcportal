@@ -56,15 +56,22 @@ export function Panel({
   actions,
   children,
   className = '',
+  fill = false,
 }: {
   title?: string
   description?: string
   actions?: ReactNode
   children: ReactNode
   className?: string
+  /** Stretches the panel and its content when it is a grid sibling. */
+  fill?: boolean
 }) {
   return (
-    <section className={`bg-white rounded-2xl border border-slate-200 shadow-jpc ${className}`}>
+    <section
+      className={`bg-white rounded-2xl border border-slate-200 shadow-jpc ${
+        fill ? 'flex h-full flex-col' : ''
+      } ${className}`}
+    >
       {title || actions ? (
         <header className="flex flex-wrap items-start justify-between gap-3 px-5 pt-5 pb-3">
           <div>
@@ -74,7 +81,7 @@ export function Panel({
           {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
         </header>
       ) : null}
-      <div className="px-5 pb-5">{children}</div>
+      <div className={`px-5 pb-5 ${fill ? 'flex-1' : ''}`}>{children}</div>
     </section>
   )
 }
@@ -90,7 +97,7 @@ const TONE_STYLES: Record<StatTone, { value: string; accent: string; icon: strin
   ok: { value: 'text-emerald-700', accent: 'bg-emerald-500', icon: 'bg-emerald-50 text-emerald-600' },
   warn: { value: 'text-amber-700', accent: 'bg-amber-500', icon: 'bg-amber-50 text-amber-600' },
   danger: { value: 'text-red-700', accent: 'bg-red-500', icon: 'bg-red-50 text-red-600' },
-  info: { value: 'text-sky-700', accent: 'bg-sky-500', icon: 'bg-sky-50 text-sky-600' },
+  info: { value: 'text-jpc-700', accent: 'bg-jpc-600', icon: 'bg-jpc-50 text-jpc-700' },
 }
 
 export function StatCard({
@@ -99,28 +106,64 @@ export function StatCard({
   hint,
   tone = 'neutral',
   icon,
+  size = 'default',
 }: {
   label: string
   value: string | number
   hint?: string
   tone?: StatTone
   icon?: ReactNode
+  /** Large cards are reserved for spacious dashboard layouts. */
+  size?: 'default' | 'large'
 }) {
   const styles = TONE_STYLES[tone]
+  const large = size === 'large'
 
   return (
-    <div className="relative flex h-full flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white p-4 shadow-jpc sm:p-5">
-      <span className={`absolute inset-x-0 top-0 h-1 ${styles.accent}`} aria-hidden="true" />
+    <div
+      className={`relative flex h-full flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-jpc ${
+        large ? 'min-h-[150px] p-5 sm:p-6' : 'p-4 sm:p-5'
+      }`}
+    >
+      <span
+        className={`absolute inset-x-0 top-0 ${styles.accent}`}
+        style={{ height: large ? 5 : 4 }}
+        aria-hidden="true"
+      />
       <div className="flex items-start justify-between gap-2">
-        <p className="text-[11px] font-bold uppercase leading-tight tracking-wider text-slate-500">{label}</p>
+        <p
+          className={`font-bold uppercase leading-tight tracking-wider text-slate-500 ${
+            large ? 'text-xs sm:text-sm' : 'text-[11px]'
+          }`}
+        >
+          {label}
+        </p>
         {icon ? (
-          <span className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${styles.icon}`}>
+          <span
+            className={`inline-flex shrink-0 items-center justify-center rounded-lg ${styles.icon} ${
+              large ? 'h-10 w-10' : 'h-8 w-8'
+            }`}
+          >
             {icon}
           </span>
         ) : null}
       </div>
-      <p className={`mt-3 text-3xl font-black leading-none tabular-nums sm:text-4xl ${styles.value}`}>{value}</p>
-      {hint ? <p className="mt-auto pt-2 text-[11px] font-medium leading-snug text-slate-500">{hint}</p> : null}
+      <p
+        className={`font-black leading-none tabular-nums ${styles.value} ${
+          large ? 'mt-4 text-4xl sm:text-5xl' : 'mt-3 text-3xl sm:text-4xl'
+        }`}
+      >
+        {value}
+      </p>
+      {hint ? (
+        <p
+          className={`mt-auto font-medium leading-snug text-slate-500 ${
+            large ? 'pt-3 text-xs' : 'pt-2 text-[11px]'
+          }`}
+        >
+          {hint}
+        </p>
+      ) : null}
     </div>
   )
 }

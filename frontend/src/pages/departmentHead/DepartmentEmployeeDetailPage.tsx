@@ -43,7 +43,7 @@ export default function DepartmentEmployeeDetailPage() {
           </div>
           <div>
             <h1 className="text-2xl font-bold text-gray-900">{employee.full_name}</h1>
-            <p className="text-sm text-gray-500 font-mono">{employee.employee_number} · {employee.position_name}</p>
+            <p className="text-sm text-gray-500">{employee.employee_number} · {employee.position_name}</p>
             <p className="text-xs text-gray-400 mt-0.5">{employee.department_name} · Hired: {employee.date_hired ?? '—'}</p>
           </div>
         </div>
