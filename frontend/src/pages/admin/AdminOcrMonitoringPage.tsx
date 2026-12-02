@@ -38,6 +38,7 @@ export default function AdminOcrMonitoringPage() {
         <div className="space-y-3">{[...Array(4)].map((_, i) => <div key={i} className="h-16 bg-gray-100 rounded-xl animate-pulse" />)}</div>
       ) : (
         <div className="bg-white border border-gray-200 rounded-3xl overflow-hidden shadow-sm">
+          <div className="overflow-x-auto">
           <table className="w-full text-sm text-left">
             <thead className="bg-gray-50 text-gray-600 text-xs font-bold uppercase tracking-wider border-b border-gray-200">
               <tr>
@@ -73,6 +74,7 @@ export default function AdminOcrMonitoringPage() {
               ))}
             </tbody>
           </table>
+          </div>
         </div>
       )}
     </div>

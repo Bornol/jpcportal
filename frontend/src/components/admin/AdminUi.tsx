@@ -502,7 +502,7 @@ export function Pagination({
     )
   }
   return (
-    <div className="flex items-center justify-between pt-4 text-xs text-slate-500">
+    <div className="flex flex-wrap items-center justify-between gap-2 pt-4 text-xs text-slate-500">
       <span>
         Page {meta.current_page} of {meta.last_page} · {meta.total} records
       </span>
